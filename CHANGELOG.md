@@ -3,6 +3,15 @@
 All notable changes to Copal. Newest first.
 Each version here is also published as a GitHub Release.
 
+## 0.4.1
+
+The layer slider shows what the printer prints: a cut model is no longer an empty shell.
+
+- The cut of the layer slider is closed with the real cross-section of that layer. A solid model looks solid, a hollow one shows how thick its walls are, and nothing shows through the walls any more. Before, a cut model looked like an empty shell with paper-thin walls, and the tips of its supports could be seen inside it
+- The wall of a hollow is drawn where the cut opens it, so the inside of a hollowed model looks like a hollow and not like the inside of its outer skin
+- `view cut <number>` and `view cut all` in the console: the layer slider from the keyboard
+- `copal-cli render part.copal --cut 300`: a picture of the plate up to that layer, with the cross-section
+
 ## 0.4.0
 
 Auto orientation that tilts a model on all axes, cleaner supports, three kinds of base under them, a layer slider, the price of every print, and keys you can change.

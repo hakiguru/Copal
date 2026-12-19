@@ -74,6 +74,19 @@ pub fn render_parts(
     background: [u8; 3],
     angle: ViewAngle,
 ) -> Vec<u8> {
+    render_parts_cut(parts, width, height, background, angle, None)
+}
+
+/// Like [`render_parts`], with the models cut off above `cut` (mm): nothing above that height is
+/// drawn. Flat faces on the plane of the cut, passed in as another part, close the section.
+pub fn render_parts_cut(
+    parts: &[(&[[Vec3; 3]], [u8; 3])],
+    width: u32,
+    height: u32,
+    background: [u8; 3],
+    angle: ViewAngle,
+    cut: Option<f32>,
+) -> Vec<u8> {
     let (w, h) = (width as usize, height as usize);
     let mut rgb: Vec<u8> = background.repeat(w * h);
     if parts.iter().all(|(t, _)| t.is_empty()) || w == 0 || h == 0 {
@@ -137,6 +150,12 @@ pub fn render_parts(
                 }
                 let z = w0 * a.z + w1 * b.z + w2 * c.z;
                 let i = y * w + x;
+                if let Some(cut) = cut {
+                    let height = w0 * t[0].z + w1 * t[1].z + w2 * t[2].z;
+                    if height > cut {
+                        continue;
+                    }
+                }
                 if z > depth[i] {
                     depth[i] = z;
                     rgb[i * 3..i * 3 + 3].copy_from_slice(&color);

@@ -6,3 +6,6 @@
 .DS_Store
 /screens/
 /.claude/
+# Notes of the last session and scratch files of whoever works in this checkout.
+/HANDOFF.md
+/scratch/

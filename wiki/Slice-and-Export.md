@@ -8,7 +8,12 @@ waits) tabs.
 ## Layer slider in the 3D view (0.4)
 On the right of the 3D view, in every step, a slider cuts the plate at any layer: you see the
 model, the inside of the hollow and the supports up to that height. `Alt+Up` / `Alt+Down` move it
-one layer (`Shift` for ten), a double-click on it or **All** shows everything again.
+one layer (`Shift` for ten), a double-click on it or **All** shows everything again. In the console,
+`view cut <number>` does the same and `view cut all` shows every layer.
+
+The cut is closed with the real cross-section of that layer, the same one the printer gets: a
+solid model looks solid, a hollow one shows the thickness of its walls, and supports that stand
+inside a hollow are seen where they are. Nothing shows through the walls any more.
 
 ## Layer preview
 Press **Layers** over the 3D view (or **Show layers**) to see the sliced image of a layer, the way

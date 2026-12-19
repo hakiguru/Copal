@@ -14,6 +14,7 @@ copal-core.workspace = true
 copal-formats.workspace = true
 copal-shell.workspace = true
 clap.workspace = true
+glam.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use copal_core::{ObjectId, Transform};
-use copal_slice::{Raster, Slicer};
+use copal_slice::{Raster, SectionQuad, Slicer};
 use egui::{
     Align2, Color32, ColorImage, FontId, Rect, RichText, Sense, Stroke, TextureHandle,
     TextureOptions, Ui, pos2, vec2,
@@ -49,7 +49,38 @@ pub(crate) struct LayerPreview {
     pub cut: Option<u32>,
     slicer: Option<(u64, Arc<Slicer>)>,
     texture: Option<(u64, u32, TextureHandle)>,
+    /// The faces that close the cut, made for the layer and the scene shown now.
+    cap: Option<CutCap>,
 }
+
+/// One piece of the faces that close the cut of the layer slider.
+struct CapPart {
+    id: ObjectId,
+    /// The supports of the object (its model otherwise).
+    support: bool,
+    quads: Vec<SectionQuad>,
+}
+
+/// The cross-section of every model and its supports at the layer the slider cuts at. Without
+/// these faces a cut model looks like an empty shell, and what reaches into it shows through.
+struct CutCap {
+    /// Document revision and layer it was made for.
+    key: (u64, u32),
+    parts: Vec<CapPart>,
+    /// When it was made and how long that took: a slow one is not rebuilt on every frame of a
+    /// drag.
+    built: std::time::Instant,
+    cost: std::time::Duration,
+}
+
+/// A cross-section that took longer than this is not repeated on every frame while dragging.
+const SLOW_CAP: std::time::Duration = std::time::Duration::from_millis(30);
+/// How long a slow cross-section stays while a drag goes on, ms.
+const STALE_CAP_MS: u128 = 120;
+/// Resolution of a cross-section along its longer side, in pixels.
+const CAP_PIXELS: u32 = 1400;
+/// Supports reach this far into the model, so their face lies just under the model's.
+const CAP_SUPPORT_DZ: f32 = 0.01;
 
 fn rgb(c: Color32) -> [f32; 3] {
     [
@@ -642,27 +673,37 @@ impl Workspace {
             let e = rgb(p.error);
             [0, 1, 2].map(|i| c[i] * 0.45 + e[i] * 0.55)
         };
-        let mut objects: Vec<DrawObject> = self
-            .doc()
-            .objects()
-            .iter()
-            .map(|o| {
-                let color = if Some(o.id) == selected {
-                    selected_color
-                } else {
-                    rgb(p.object)
-                };
-                let outside = o
-                    .world_bounds()
-                    .is_some_and(|b| outside_volume(b.min, b.max, volume));
-                DrawObject {
-                    mesh: o.mesh.clone(),
+        let mut objects: Vec<DrawObject> = Vec::new();
+        let mut body_colors: Vec<(ObjectId, [f32; 3])> = Vec::new();
+        // The wall of a hollow is only seen where the layer slider cuts the model.
+        let cut_on = self.cut_height().is_some();
+        for o in self.doc().objects() {
+            let color = if Some(o.id) == selected {
+                selected_color
+            } else {
+                rgb(p.object)
+            };
+            let outside = o
+                .world_bounds()
+                .is_some_and(|b| outside_volume(b.min, b.max, volume));
+            let color = if outside { warn(color) } else { color };
+            body_colors.push((o.id, color));
+            objects.push(DrawObject {
+                mesh: o.mesh.clone(),
+                model: o.transform.matrix(),
+                color,
+                overhang: true,
+            });
+            if cut_on && let Some(cavity) = &o.prep.cavity {
+                // Inside out: its faces look into the hollow, so the cut shows the real wall.
+                objects.push(DrawObject {
+                    mesh: cavity.clone(),
                     model: o.transform.matrix(),
-                    color: if outside { warn(color) } else { color },
+                    color,
                     overhang: true,
-                }
-            })
-            .collect();
+                });
+            }
+        }
         // Supports, the selected ones highlighted, and drain hole markers.
         let support_color = if p.dark {
             [0.55, 0.62, 0.70]
@@ -755,6 +796,46 @@ impl Workspace {
         }
         let eye_dir = (self.camera.eye() - self.camera.target).normalize();
         let light = (eye_dir + Vec3::new(0.3, 0.2, 0.9)).normalize();
+        // The cut of the layer slider is closed with the real cross-section of that layer: a
+        // solid model looks solid, a hollow one shows its walls, and nothing shows through.
+        self.refresh_cap();
+        if let Some(cap) = &self.preview.cap {
+            // The same light a face gets that looks straight up.
+            let lit = |base: [f32; 3]| {
+                let key = light.z.max(0.0);
+                let fill = 0.6 / Vec3::new(-light.x, -light.y, 0.6).length();
+                let k = 0.28 + 0.62 * key + 0.18 * fill;
+                [base[0] * k, base[1] * k, base[2] * k]
+            };
+            // Supports first: where a support reaches into the model, the model is on top.
+            let parts = cap
+                .parts
+                .iter()
+                .filter(|part| part.support)
+                .chain(cap.parts.iter().filter(|part| !part.support));
+            for part in parts {
+                let base = if part.support {
+                    support_color
+                } else {
+                    body_colors
+                        .iter()
+                        .find(|(id, _)| *id == part.id)
+                        .map_or(rgb(p.object), |(_, c)| *c)
+                };
+                let [r, g, b] = lit(base);
+                let dz = if part.support { -CAP_SUPPORT_DZ } else { 0.0 };
+                for q in &part.quads {
+                    let c = [r, g, b, q.alpha];
+                    let (x0, y0, x1, y1, z) = (q.min.x, q.min.y, q.max.x, q.max.y, q.min.z + dz);
+                    tris.push(v(x0, y0, z, c));
+                    tris.push(v(x1, y0, z, c));
+                    tris.push(v(x1, y1, z, c));
+                    tris.push(v(x0, y0, z, c));
+                    tris.push(v(x1, y1, z, c));
+                    tris.push(v(x0, y1, z, c));
+                }
+            }
+        }
         let overhangs = self.show_overhangs || self.step == Step::Prepare;
         Frame3d {
             view_proj: self.camera.view_projection(rect),
@@ -788,13 +869,14 @@ impl Workspace {
         (lh, (top / lh).ceil() as u32)
     }
 
-    /// Height where the layer slider cuts the view, if it does.
+    /// Height where the layer slider cuts the view, if it does: the middle of the chosen layer,
+    /// where the slicer cuts it, so the faces that close the cut meet the model exactly.
     fn cut_height(&self) -> Option<f32> {
         let (lh, count) = self.plate_layers();
         self.preview
             .cut
             .filter(|l| *l < count)
-            .map(|l| l as f32 * lh + lh * 0.01)
+            .map(|l| (l as f32 - 0.5) * lh + lh * 0.01)
     }
 
     /// Moves the layer slider by `steps` layers (up is positive).
@@ -811,6 +893,87 @@ impl Workspace {
     /// Shows every layer again.
     pub fn clear_cut(&mut self) {
         self.preview.cut = None;
+    }
+
+    /// Shows models and supports up to `layer` (counted from 1). The top layer shows all.
+    pub fn set_cut(&mut self, layer: u32) {
+        let (_, count) = self.plate_layers();
+        let l = layer.clamp(1, count.max(1));
+        self.preview.cut = (l < count).then_some(l);
+    }
+
+    /// Makes sure the faces that close the cut belong to the layer and the scene shown now.
+    fn refresh_cap(&mut self) {
+        let Some(layer) = self.preview.cut else {
+            self.preview.cap = None;
+            return;
+        };
+        let (lh, count) = self.plate_layers();
+        if layer == 0 || layer >= count {
+            self.preview.cap = None;
+            return;
+        }
+        let rev = self.session().history.revision();
+        // A drag moves a model without changing the document revision. Turning the camera does
+        // not.
+        let dragging = matches!(
+            self.drag,
+            Some(ViewDrag::Gizmo { .. } | ViewDrag::Plate { .. })
+        );
+        if let Some(c) = &self.preview.cap {
+            if c.key == (rev, layer) && !dragging {
+                return;
+            }
+            // A slow cross-section is not rebuilt on every frame of a drag.
+            if dragging && c.cost > SLOW_CAP && c.built.elapsed().as_millis() < STALE_CAP_MS {
+                return;
+            }
+        }
+        let started = std::time::Instant::now();
+        // The middle of the layer, where the slicer cuts it.
+        let z = (layer as f32 - 0.5) * lh;
+        let objects: Vec<_> = self.doc().objects().to_vec();
+        let mut parts = Vec::new();
+        for o in &objects {
+            let supports = o.prep.supports.as_ref().map(|set| {
+                let mesh =
+                    crate::prep::support_mesh(&mut self.prep, o.id, set, o.transform.translation.z)
+                        .mesh
+                        .clone();
+                let at = Mat4::from_translation(Vec3::new(
+                    o.transform.translation.x,
+                    o.transform.translation.y,
+                    0.0,
+                ));
+                (mesh, at)
+            });
+            let (model, keep) = copal_formats::export::object_cut_faces(
+                o,
+                supports.as_ref().map(|(mesh, at)| (mesh.as_ref(), *at)),
+                z,
+                CAP_PIXELS,
+            );
+            if !model.is_empty() {
+                parts.push(CapPart {
+                    id: o.id,
+                    support: false,
+                    quads: model,
+                });
+            }
+            if !keep.is_empty() {
+                parts.push(CapPart {
+                    id: o.id,
+                    support: true,
+                    quads: keep,
+                });
+            }
+        }
+        self.preview.cap = Some(CutCap {
+            key: (rev, layer),
+            parts,
+            built: started,
+            cost: started.elapsed(),
+        });
     }
 
     /// The layer slider on the right of the 3D view: which layer to look at.

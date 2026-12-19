@@ -69,7 +69,7 @@ The console reaches everything the mouse does. On top of the shell commands the 
 | `step layout\|prepare\|export` | Go to a workflow step |
 | `select <id>\|next\|prev\|none` | Choose the model that tools work on |
 | `view iso\|top\|front\|side\|fit` | Turn the camera |
-| `view overhangs [on\|off]`, `view layers [on\|off\|<number>]` | Overhang colours, layer preview |
+| `view overhangs [on\|off]`, `view cut <number>\|all`, `view layers [on\|off\|<number>]` | Overhang colours, layer slider, layer preview |
 | `tool move\|rotate\|scale`, `tool view\|select\|add\|hole` | The handles (Layout) or the click tool (Prepare) |
 | `panel tools\|settings\|console [on\|off]` | Show or hide a side window |
 | `hotkeys`, `preferences`, `clear` | List the shortcuts, open Preferences, empty the console |

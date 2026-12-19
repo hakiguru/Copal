@@ -31,7 +31,7 @@ That is a whole print from a model file, without opening a window.
 | `presets [save|load <project> <kind> <name>] [delete <kind> <name>] [import <file.toml>] [folder]` | Your presets, printers and resins |
 | `printers`, `resins [--printer id] [--all]` | What Copal knows |
 | `inspect <file.goo> [--layer N --png out.png]` | Check a printer file, save a layer as a picture |
-| `render <file> [-o out.png] [--view iso] [--size 1200]` | A picture of the plate: models grey, supports orange. Views: `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `under` |
+| `render <file> [-o out.png] [--view iso] [--size 1200] [--cut <layer>]` | A picture of the plate: models grey, supports orange. Views: `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `under`. `--cut` shows the plate up to that layer, closed with the real cross-section, like the layer slider |
 | `commands` | Every document command with its arguments |
 | `settings [theme=…] [mode=…] [gizmo=…] [key.<action>=…]` | The app look and keyboard shortcuts (`key.orient=Ctrl+Shift+O`) |
 

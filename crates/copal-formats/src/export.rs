@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use copal_core::presets::{PrintSettings, Printer};
 use copal_core::time::DateTime;
 use copal_core::{Document, library};
-use copal_slice::{Raster, Slicer};
+pub use copal_slice::SectionQuad;
+use copal_slice::{Raster, Slicer, cross_section, section_quads};
 use glam::Vec3;
 use rayon::prelude::*;
 
@@ -138,6 +139,108 @@ pub fn object_print_bounds(o: &copal_core::SceneObject) -> Option<(Vec3, Vec3)> 
         }
     }
     Some(b)
+}
+
+/// Triangles of a mesh in plate coordinates. A mirrored object turns its triangles inside out;
+/// turn them back.
+fn placed(
+    mesh: &copal_core::supports::Mesh,
+    m: glam::Mat4,
+) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+    let flip = m.determinant() < 0.0;
+    mesh.triangles.iter().map(move |t| {
+        let (a, b, c) = (
+            m.transform_point3(mesh.positions[t[0] as usize]),
+            m.transform_point3(mesh.positions[t[1] as usize]),
+            m.transform_point3(mesh.positions[t[2] as usize]),
+        );
+        if flip { [a, c, b] } else { [a, b, c] }
+    })
+}
+
+/// The flat faces that close a cut through one object at height `z`: what the layer there looks
+/// like. The first list is the model with its hollow and drain holes cut out, the second its
+/// supports. `support_mesh` is the object's support mesh with the matrix that puts it on the
+/// plate, if it has supports. `max_pixels` is the resolution of the section along its longer
+/// side; the faces are exact for a model that fills it.
+///
+/// The 3D view draws these where its layer slider cuts, so a solid model looks solid.
+pub fn object_cut_faces(
+    o: &copal_core::SceneObject,
+    support_mesh: Option<(&copal_core::supports::Mesh, glam::Mat4)>,
+    z: f32,
+    max_pixels: u32,
+) -> (Vec<SectionQuad>, Vec<SectionQuad>) {
+    let Some(bounds) = o.world_bounds() else {
+        return (Vec::new(), Vec::new());
+    };
+    let (mut lo, mut hi) = (bounds.min.truncate(), bounds.max.truncate());
+    if let Some((mesh, m)) = support_mesh
+        && let Some(b) = mesh.bounds()
+    {
+        let (a, c) = (m.transform_point3(b.min), m.transform_point3(b.max));
+        lo = lo.min(a.truncate().min(c.truncate()));
+        hi = hi.max(a.truncate().max(c.truncate()));
+    }
+    let raster = Raster::window(lo, hi, max_pixels, 0.05);
+    let m = o.transform.matrix();
+    let holes: Vec<copal_core::supports::Mesh> = o
+        .prep
+        .holes
+        .iter()
+        .map(|h| {
+            copal_core::supports::hollow::drain_hole(
+                m.transform_point3(h.point),
+                m.transform_vector3(h.dir).normalize_or(Vec3::NEG_Z),
+                h.diameter,
+                h.depth,
+            )
+        })
+        .collect();
+    let cuts = o
+        .prep
+        .cavity
+        .as_deref()
+        .into_iter()
+        .flat_map(|c| placed(c, m))
+        .chain(holes.iter().flat_map(|h| placed(h, glam::Mat4::IDENTITY)));
+    let (image, _) = cross_section(placed(&o.mesh, m), cuts, std::iter::empty(), &raster, z, 4);
+    let model = section_quads(&image, &raster, z);
+    let keep = match support_mesh {
+        Some((mesh, m)) => {
+            let (image, _) = cross_section(
+                std::iter::empty(),
+                std::iter::empty(),
+                placed(mesh, m),
+                &raster,
+                z,
+                4,
+            );
+            section_quads(&image, &raster, z)
+        }
+        None => Vec::new(),
+    };
+    (model, keep)
+}
+
+/// [`object_cut_faces`] for an object as it is in the document: its support mesh is built here,
+/// in plate coordinates.
+pub fn cut_faces(
+    o: &copal_core::SceneObject,
+    z: f32,
+    max_pixels: u32,
+) -> (Vec<SectionQuad>, Vec<SectionQuad>) {
+    let supports = o.prep.supports.as_ref().map(|s| {
+        copal_core::supports::build_mesh(s, o.transform.translation)
+            .mesh
+            .clone()
+    });
+    object_cut_faces(
+        o,
+        supports.as_ref().map(|m| (m, glam::Mat4::IDENTITY)),
+        z,
+        max_pixels,
+    )
 }
 
 /// The printer of the project, or an error saying what is missing.

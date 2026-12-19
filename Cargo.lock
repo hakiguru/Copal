@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "copal"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-core",
  "copal-ui-common",
@@ -397,12 +397,13 @@ dependencies = [
 
 [[package]]
 name = "copal-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "copal-core",
  "copal-formats",
  "copal-shell",
+ "glam",
  "serde_json",
  "tempfile",
  "winresource",
@@ -410,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "copal-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-mesh",
  "copal-presets",
@@ -426,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "copal-formats"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-core",
  "copal-mesh",
@@ -440,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "copal-lite"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-core",
  "copal-ui-common",
@@ -451,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "copal-mesh"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "quick-xml 0.42.0",
@@ -461,11 +462,11 @@ dependencies = [
 
 [[package]]
 name = "copal-net"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "copal-presets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -476,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "copal-shell"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-core",
  "copal-formats",
@@ -487,14 +488,14 @@ dependencies = [
 
 [[package]]
 name = "copal-slice"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "copal-supports"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-mesh",
  "copal-presets",
@@ -507,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "copal-ui-common"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "copal-core",
  "copal-formats",

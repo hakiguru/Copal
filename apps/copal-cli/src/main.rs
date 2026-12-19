@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use copal_core::{Document, Session, Settings, registry, script::quote};
 use copal_shell::{Reply, Shell};
+use glam::Vec3;
 use serde_json::json;
 
 /// Copal — a free slicer for resin 3D printers. Everything the apps can do, from the terminal.
@@ -110,6 +111,10 @@ enum Cmd {
         /// Width and height in pixels.
         #[arg(long, default_value_t = 1200)]
         size: u32,
+        /// Cut the models at this layer (counted from 1) and show what is below it, like the
+        /// layer slider of the 3D view.
+        #[arg(long)]
+        cut: Option<u32>,
     },
     /// Run commands on a project and save it.
     ///
@@ -273,6 +278,7 @@ fn run(cli: Cli) -> Result<(), String> {
             output,
             view,
             size,
+            cut,
         } => {
             let session = open(&file)?;
             let angle = copal_formats::thumbnail::ViewAngle::named(&view).ok_or_else(|| {
@@ -280,12 +286,55 @@ fn run(cli: Cli) -> Result<(), String> {
             })?;
             let size = size.clamp(64, 8000);
             let t = copal_formats::export::scene_triangles(&session.doc);
-            let rgb = copal_formats::thumbnail::render_parts(
-                &[(&t.body, [150, 156, 166]), (&t.keep, [236, 150, 40])],
+            // The cut is at the top of the chosen layer; the faces that close it are the real
+            // cross-section of that layer.
+            let layer_mm = session
+                .doc
+                .settings
+                .print
+                .exposure
+                .layer_height_mm
+                .max(0.001);
+            let cut_z = cut.map(|l| l.max(1) as f32 * layer_mm);
+            let (mut model_faces, mut support_faces) = (Vec::new(), Vec::new());
+            if let Some(z) = cut_z {
+                let flat = |quads: &[copal_formats::export::SectionQuad]| -> Vec<[Vec3; 3]> {
+                    quads
+                        .iter()
+                        .filter(|q| q.alpha >= 0.5)
+                        .flat_map(|q| {
+                            let (a, b, c, d) = (
+                                q.min,
+                                q.max,
+                                Vec3::new(q.max.x, q.min.y, q.min.z),
+                                Vec3::new(q.min.x, q.max.y, q.min.z),
+                            );
+                            [[a, c, b], [a, b, d]]
+                        })
+                        .collect()
+                };
+                for o in session.doc.objects() {
+                    let (model, keep) =
+                        copal_formats::export::cut_faces(o, z - layer_mm * 0.5, 1400);
+                    model_faces.extend(flat(&model));
+                    support_faces.extend(flat(&keep));
+                }
+            }
+            let mut parts: Vec<(&[[Vec3; 3]], [u8; 3])> =
+                vec![(&t.body, [150, 156, 166]), (&t.keep, [236, 150, 40])];
+            if cut_z.is_some() {
+                // The wall of a hollow and the drain holes are only seen where the cut opens them.
+                parts.push((&t.cuts, [150, 156, 166]));
+            }
+            parts.push((&support_faces, [236, 150, 40]));
+            parts.push((&model_faces, [184, 190, 200]));
+            let rgb = copal_formats::thumbnail::render_parts_cut(
+                &parts,
                 size,
                 size,
                 [24, 26, 30],
                 angle,
+                cut_z,
             );
             let out = output.unwrap_or_else(|| file.with_extension("png"));
             std::fs::write(&out, copal_formats::export::png(&rgb, size, size))

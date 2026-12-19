@@ -118,7 +118,7 @@ Not planned: model library / store, AI model generation, cloud accounts.
 | Picture of the plate from the terminal (`copal-cli render`) | A | ✅ 0.3 |
 | Models made of overlapping parts slice and hollow as one solid | L, C | ✅ 0.3 |
 | Hotkeys for almost every action, shortcut list (F1) | L, C | ✅ 0.3, every key can be changed in 0.4 |
-| Layer slider in the 3D view | L, C | ✅ 0.4 |
+| Layer slider in the 3D view | L, C | ✅ 0.4; the cut shows the real cross-section of the layer (0.4.1) |
 | Print cost from the resin price, summary after slicing | L, C | ✅ 0.4 |
 | Models outside the build volume are marked | L, C | ✅ 0.3 |
 | On plate, center, reset, nudge with the arrow keys | L, C | ✅ 0.3 |

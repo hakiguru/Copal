@@ -6,7 +6,7 @@
 //! into the user's data folder at start (like most AppImages do) and keeps the path to the
 //! program in it up to date.
 
-/// The name people see: "Copal Slicer 0.4.0" or "Copal Slicer Lite 0.4.0".
+/// The name people see: "Copal Slicer <version>" or "Copal Slicer Lite <version>".
 pub fn app_name(edition: crate::Edition) -> String {
     let version = env!("CARGO_PKG_VERSION");
     match edition {

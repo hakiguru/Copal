@@ -26,6 +26,8 @@ pub struct Raster {
     pub mirror_x: bool,
     /// Flip the image top-bottom.
     pub mirror_y: bool,
+    /// The point of the plate (mm) in the middle of the grid. The centre of the plate by default.
+    pub center: Vec2,
 }
 
 impl Raster {
@@ -39,6 +41,22 @@ impl Raster {
             ),
             mirror_x: false,
             mirror_y: false,
+            center: Vec2::ZERO,
+        }
+    }
+
+    /// A square-pixel grid over the plate window `min..max` (mm), at most `max_pixels` wide and
+    /// high and never finer than `min_pixel_mm`. For the cross-section of one model.
+    pub fn window(min: Vec2, max: Vec2, max_pixels: u32, min_pixel_mm: f32) -> Self {
+        let size = (max - min).max(Vec2::splat(min_pixel_mm));
+        let pixel = (size.x.max(size.y) / max_pixels.max(1) as f32).max(min_pixel_mm);
+        Self {
+            width: (size.x / pixel).ceil().max(1.0) as u32,
+            height: (size.y / pixel).ceil().max(1.0) as u32,
+            pixel_mm: Vec2::splat(pixel),
+            mirror_x: false,
+            mirror_y: false,
+            center: (min + max) / 2.0,
         }
     }
 
@@ -68,8 +86,8 @@ impl Raster {
     /// pixel coordinates of the final image. Without mirroring the column grows with X and
     /// row 0 is the back edge of the plate.
     pub fn to_pixels(&self, p: Vec2) -> Vec2 {
-        let col = p.x / self.pixel_mm.x;
-        let row = -p.y / self.pixel_mm.y;
+        let col = (p.x - self.center.x) / self.pixel_mm.x;
+        let row = -(p.y - self.center.y) / self.pixel_mm.y;
         Vec2::new(
             self.width as f32 / 2.0 + if self.mirror_x { -col } else { col },
             self.height as f32 / 2.0 + if self.mirror_y { -row } else { row },
@@ -220,42 +238,12 @@ impl Slicer {
     }
 
     fn segments(&self, z: f32) -> Vec<Seg> {
-        let mut segs = Vec::new();
         let Some(bucket) = self.buckets.get((z / BUCKET_MM) as usize) else {
-            return segs;
+            return Vec::new();
         };
-        for &ti in bucket {
-            let t = &self.tris[ti as usize];
-            let above = [t[0].z > z, t[1].z > z, t[2].z > z];
-            let n_above = above.iter().filter(|a| **a).count();
-            if n_above == 0 || n_above == 3 {
-                continue;
-            }
-            let mut up = None; // point on the edge that goes from below to above
-            let mut down = None; // point on the edge that goes from above to below
-            for e in 0..3 {
-                let (p, q) = (t[e], t[(e + 1) % 3]);
-                let (pa, qa) = (above[e], above[(e + 1) % 3]);
-                if pa == qa {
-                    continue;
-                }
-                // Always from the same end of the edge, so the two triangles that share it get
-                // the very same point and no sample falls between their segments.
-                let (lo, hi) = if (p.z, p.x, p.y) <= (q.z, q.x, q.y) {
-                    (p, q)
-                } else {
-                    (q, p)
-                };
-                let k = (z - lo.z) / (hi.z - lo.z);
-                let x = lo + (hi - lo) * k;
-                let x = self.raster.to_pixels(Vec2::new(x.x, x.y));
-                if qa {
-                    up = Some(x);
-                } else {
-                    down = Some(x);
-                }
-            }
-            if let (Some(a), Some(b)) = (down, up) {
+        segments_of(
+            bucket.iter().map(|&ti| {
+                let t = &self.tris[ti as usize];
                 let class = if ti < self.cut_from {
                     0
                 } else if ti < self.keep_from {
@@ -263,136 +251,21 @@ impl Slicer {
                 } else {
                     2
                 };
-                segs.push(Seg { a, b, class });
-            }
-        }
-        segs
+                (*t, class)
+            }),
+            &self.raster,
+            z,
+        )
     }
 
     /// Renders layer `i` into `sink` and returns its statistics.
     pub fn render_layer(&self, i: u32, sink: &mut impl RowSink) -> LayerStats {
-        let r = &self.raster;
-        let (w, h) = (r.width as usize, r.height as usize);
-        let mut segs = self.segments(self.layer_z(i));
-        let mut stats = LayerStats::default();
-        // Row range that has anything at all.
-        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        for s in &segs {
-            lo = lo.min(s.a.y.min(s.b.y));
-            hi = hi.max(s.a.y.max(s.b.y));
-        }
-        if segs.is_empty() || hi < 0.0 || lo >= h as f32 {
-            sink.zeros(w * h);
-            return stats;
-        }
-        let first = (lo.floor().max(0.0)) as usize;
-        let last = (hi.ceil() as usize).min(h); // exclusive
-        segs.sort_by(|p, q| p.a.y.min(p.b.y).total_cmp(&q.a.y.min(q.b.y)));
-
-        let aa = self.anti_aliasing as usize;
-        let mut direct = vec![0f32; w + 2];
-        let mut delta = vec![0f32; w + 2];
-        let mut out = vec![0u8; w];
-        let mut active: Vec<usize> = Vec::new();
-        let mut next = 0;
-        let mut xs: Vec<(f32, i32, u8)> = Vec::new();
-
-        let mut emitted = 0usize; // pixels already sent to the sink
-
-        let total = w * h;
-        // Inside a well-made mesh the winding is +1 in pixel space, or -1 when the image is
-        // mirrored once.
-        let sign = if r.mirror_x != r.mirror_y { -1 } else { 1 };
-        for row in first..last {
-            // Columns this row touched, inclusive. Only they are read and cleared, so a small
-            // model on a 16K screen costs little.
-            let mut touched: Option<(usize, usize)> = None;
-            for k in 0..aa {
-                let y = row as f32 + (k as f32 + 0.5) / aa as f32;
-                while next < segs.len() && segs[next].a.y.min(segs[next].b.y) <= y {
-                    active.push(next);
-                    next += 1;
-                }
-                active.retain(|&s| segs[s].a.y.max(segs[s].b.y) > y);
-                xs.clear();
-                for &si in &active {
-                    let s = &segs[si];
-                    let (ylo, yhi) = (s.a.y.min(s.b.y), s.a.y.max(s.b.y));
-                    // Half-open in y, so a vertex shared by two segments counts once.
-                    if y < ylo || y >= yhi {
-                        continue;
-                    }
-                    let t = (y - s.a.y) / (s.b.y - s.a.y);
-                    let x = s.a.x + (s.b.x - s.a.x) * t;
-                    xs.push((x, if s.b.y > s.a.y { 1 } else { -1 }, s.class));
-                }
-                if xs.len() < 2 {
-                    continue;
-                }
-                xs.sort_unstable_by(|p, q| p.0.total_cmp(&q.0));
-                // Windings of the body, the cuts and the kept parts. A point prints when it is
-                // inside the body and in no cut, or inside a kept part.
-                let mut wind = [0i32; 3];
-                let filled = |w: &[i32; 3]| (w[0] > 0 && w[1] >= 0) || w[2] > 0;
-                let mut start = 0f32;
-                for &(x, d, class) in &xs {
-                    let before = filled(&wind);
-                    wind[class as usize] += d * sign;
-                    let after = filled(&wind);
-                    if !before && after {
-                        start = x;
-                    } else if before
-                        && !after
-                        && let Some((c0, c1)) =
-                            add_span(&mut direct, &mut delta, start, x, w, aa == 1)
-                    {
-                        touched = Some(match touched {
-                            None => (c0, c1),
-                            Some((a, b)) => (a.min(c0), b.max(c1)),
-                        });
-                    }
-                }
-            }
-            let Some((c0, c1)) = touched else { continue };
-            let c1 = c1.min(w - 1);
-            let scale = 255.0 / aa as f32;
-            let mut run = 0f32;
-            let mut lit = 0f64;
-            let (mut cmin, mut cmax) = (usize::MAX, 0usize);
-            for c in c0..=c1 {
-                run += delta[c];
-                let v = ((direct[c] + run) * scale).round().clamp(0.0, 255.0) as u8;
-                out[c] = v;
-                if v > 0 {
-                    lit += v as f64;
-                    cmin = cmin.min(c);
-                    cmax = c;
-                }
-            }
-            let clear_end = (c1 + 2).min(w + 2);
-            direct[c0..clear_end].fill(0.0);
-            delta[c0..clear_end].fill(0.0);
-            if cmin == usize::MAX {
-                continue;
-            }
-            stats.lit_pixels += lit / 255.0;
-            let r32 = row as u32;
-            stats.bounds = Some(match stats.bounds {
-                None => [cmin as u32, r32, cmax as u32, r32],
-                Some(b) => [
-                    b[0].min(cmin as u32),
-                    b[1].min(r32),
-                    b[2].max(cmax as u32),
-                    b[3].max(r32),
-                ],
-            });
-            let pos = row * w + cmin;
-            sink.zeros(pos - emitted);
-            sink.pixels(&out[cmin..=cmax]);
-            emitted = row * w + cmax + 1;
-        }
-        sink.zeros(total - emitted);
-        stats
+        fill(
+            self.segments(self.layer_z(i)),
+            &self.raster,
+            self.anti_aliasing,
+            sink,
+        )
     }
 
     /// Renders layer `i` into a new image buffer.
@@ -403,6 +276,271 @@ impl Slicer {
         let stats = self.render_layer(i, &mut sink);
         (sink.pixels, stats)
     }
+}
+
+/// Cuts every triangle that crosses the plane `z` into one oriented segment.
+fn segments_of(tris: impl Iterator<Item = ([Vec3; 3], u8)>, raster: &Raster, z: f32) -> Vec<Seg> {
+    let mut segs = Vec::new();
+    for (t, class) in tris {
+        let above = [t[0].z > z, t[1].z > z, t[2].z > z];
+        let n_above = above.iter().filter(|a| **a).count();
+        if n_above == 0 || n_above == 3 {
+            continue;
+        }
+        let mut up = None; // point on the edge that goes from below to above
+        let mut down = None; // point on the edge that goes from above to below
+        for e in 0..3 {
+            let (p, q) = (t[e], t[(e + 1) % 3]);
+            let (pa, qa) = (above[e], above[(e + 1) % 3]);
+            if pa == qa {
+                continue;
+            }
+            // Always from the same end of the edge, so the two triangles that share it get
+            // the very same point and no sample falls between their segments.
+            let (lo, hi) = if (p.z, p.x, p.y) <= (q.z, q.x, q.y) {
+                (p, q)
+            } else {
+                (q, p)
+            };
+            let k = (z - lo.z) / (hi.z - lo.z);
+            let x = lo + (hi - lo) * k;
+            let x = raster.to_pixels(Vec2::new(x.x, x.y));
+            if qa {
+                up = Some(x);
+            } else {
+                down = Some(x);
+            }
+        }
+        if let (Some(a), Some(b)) = (down, up) {
+            segs.push(Seg { a, b, class });
+        }
+    }
+    segs
+}
+
+/// Fills the rows a set of segments covers and streams them to `sink`.
+fn fill(mut segs: Vec<Seg>, r: &Raster, anti_aliasing: u32, sink: &mut impl RowSink) -> LayerStats {
+    let (w, h) = (r.width as usize, r.height as usize);
+    let mut stats = LayerStats::default();
+    // Row range that has anything at all.
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for s in &segs {
+        lo = lo.min(s.a.y.min(s.b.y));
+        hi = hi.max(s.a.y.max(s.b.y));
+    }
+    if segs.is_empty() || hi < 0.0 || lo >= h as f32 {
+        sink.zeros(w * h);
+        return stats;
+    }
+    let first = (lo.floor().max(0.0)) as usize;
+    let last = (hi.ceil() as usize).min(h); // exclusive
+    segs.sort_by(|p, q| p.a.y.min(p.b.y).total_cmp(&q.a.y.min(q.b.y)));
+
+    let aa = anti_aliasing.clamp(1, 16) as usize;
+    let mut direct = vec![0f32; w + 2];
+    let mut delta = vec![0f32; w + 2];
+    let mut out = vec![0u8; w];
+    let mut active: Vec<usize> = Vec::new();
+    let mut next = 0;
+    let mut xs: Vec<(f32, i32, u8)> = Vec::new();
+
+    let mut emitted = 0usize; // pixels already sent to the sink
+
+    let total = w * h;
+    // Inside a well-made mesh the winding is +1 in pixel space, or -1 when the image is
+    // mirrored once.
+    let sign = if r.mirror_x != r.mirror_y { -1 } else { 1 };
+    for row in first..last {
+        // Columns this row touched, inclusive. Only they are read and cleared, so a small
+        // model on a 16K screen costs little.
+        let mut touched: Option<(usize, usize)> = None;
+        for k in 0..aa {
+            let y = row as f32 + (k as f32 + 0.5) / aa as f32;
+            while next < segs.len() && segs[next].a.y.min(segs[next].b.y) <= y {
+                active.push(next);
+                next += 1;
+            }
+            active.retain(|&s| segs[s].a.y.max(segs[s].b.y) > y);
+            xs.clear();
+            for &si in &active {
+                let s = &segs[si];
+                let (ylo, yhi) = (s.a.y.min(s.b.y), s.a.y.max(s.b.y));
+                // Half-open in y, so a vertex shared by two segments counts once.
+                if y < ylo || y >= yhi {
+                    continue;
+                }
+                let t = (y - s.a.y) / (s.b.y - s.a.y);
+                let x = s.a.x + (s.b.x - s.a.x) * t;
+                xs.push((x, if s.b.y > s.a.y { 1 } else { -1 }, s.class));
+            }
+            if xs.len() < 2 {
+                continue;
+            }
+            xs.sort_unstable_by(|p, q| p.0.total_cmp(&q.0));
+            // Windings of the body, the cuts and the kept parts. A point prints when it is
+            // inside the body and in no cut, or inside a kept part.
+            let mut wind = [0i32; 3];
+            let filled = |w: &[i32; 3]| (w[0] > 0 && w[1] >= 0) || w[2] > 0;
+            let mut start = 0f32;
+            for &(x, d, class) in &xs {
+                let before = filled(&wind);
+                wind[class as usize] += d * sign;
+                let after = filled(&wind);
+                if !before && after {
+                    start = x;
+                } else if before
+                    && !after
+                    && let Some((c0, c1)) = add_span(&mut direct, &mut delta, start, x, w, aa == 1)
+                {
+                    touched = Some(match touched {
+                        None => (c0, c1),
+                        Some((a, b)) => (a.min(c0), b.max(c1)),
+                    });
+                }
+            }
+        }
+        let Some((c0, c1)) = touched else { continue };
+        let c1 = c1.min(w - 1);
+        let scale = 255.0 / aa as f32;
+        let mut run = 0f32;
+        let mut lit = 0f64;
+        let (mut cmin, mut cmax) = (usize::MAX, 0usize);
+        for c in c0..=c1 {
+            run += delta[c];
+            let v = ((direct[c] + run) * scale).round().clamp(0.0, 255.0) as u8;
+            out[c] = v;
+            if v > 0 {
+                lit += v as f64;
+                cmin = cmin.min(c);
+                cmax = c;
+            }
+        }
+        let clear_end = (c1 + 2).min(w + 2);
+        direct[c0..clear_end].fill(0.0);
+        delta[c0..clear_end].fill(0.0);
+        if cmin == usize::MAX {
+            continue;
+        }
+        stats.lit_pixels += lit / 255.0;
+        let r32 = row as u32;
+        stats.bounds = Some(match stats.bounds {
+            None => [cmin as u32, r32, cmax as u32, r32],
+            Some(b) => [
+                b[0].min(cmin as u32),
+                b[1].min(r32),
+                b[2].max(cmax as u32),
+                b[3].max(r32),
+            ],
+        });
+        let pos = row * w + cmin;
+        sink.zeros(pos - emitted);
+        sink.pixels(&out[cmin..=cmax]);
+        emitted = row * w + cmax + 1;
+    }
+    sink.zeros(total - emitted);
+    stats
+}
+
+/// The cross-section of a model at height `z`, as coverage values (0..255): one byte per pixel,
+/// row by row from the top. `body`, `cuts` and `keep` are as for [`Slicer::with_cuts`].
+///
+/// Nothing is copied or indexed first, so one layer of a big model costs a single pass over its
+/// triangles. The 3D view uses this to show what its layer slider cuts.
+pub fn cross_section(
+    body: impl IntoIterator<Item = [Vec3; 3]>,
+    cuts: impl IntoIterator<Item = [Vec3; 3]>,
+    keep: impl IntoIterator<Item = [Vec3; 3]>,
+    raster: &Raster,
+    z: f32,
+    anti_aliasing: u32,
+) -> (Vec<u8>, LayerStats) {
+    let segs = segments_of(
+        body.into_iter()
+            .map(|t| (t, 0u8))
+            .chain(cuts.into_iter().map(|t| (t, 1u8)))
+            .chain(keep.into_iter().map(|t| (t, 2u8))),
+        raster,
+        z,
+    );
+    let mut sink = ImageSink {
+        pixels: Vec::with_capacity(raster.width as usize * raster.height as usize),
+    };
+    let stats = fill(segs, raster, anti_aliasing, &mut sink);
+    (sink.pixels, stats)
+}
+
+/// A flat rectangle on the plane of a cross-section, with the coverage of its pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SectionQuad {
+    pub min: Vec3,
+    pub max: Vec3,
+    /// 1 is solid; edge pixels of an anti-aliased section keep their coverage.
+    pub alpha: f32,
+}
+
+/// Turns a cross-section image (see [`cross_section`]) into flat rectangles at height `z`.
+/// Runs of fully covered pixels that repeat in the next row become one rectangle; pixels that
+/// are only partly covered keep their coverage as `alpha`.
+///
+/// Solid rectangles overlap their neighbours by a tenth of a pixel: rows of a slanted edge end
+/// at different columns, and without the overlap the renderer leaves pin holes there.
+pub fn section_quads(image: &[u8], raster: &Raster, z: f32) -> Vec<SectionQuad> {
+    let (w, h) = (raster.width as usize, raster.height as usize);
+    if image.len() < w * h {
+        return Vec::new();
+    }
+    let x = |col: f32| raster.center.x + (col - w as f32 / 2.0) * raster.pixel_mm.x;
+    let y = |row: f32| raster.center.y - (row - h as f32 / 2.0) * raster.pixel_mm.y;
+    let grow = Vec3::new(raster.pixel_mm.x, raster.pixel_mm.y, 0.0) * 0.1;
+    let quad = |c0: u32, c1: u32, r0: u32, r1: u32, alpha: f32| {
+        let (min, max) = (
+            Vec3::new(x(c0 as f32), y(r1 as f32), z),
+            Vec3::new(x(c1 as f32), y(r0 as f32), z),
+        );
+        if alpha >= 1.0 {
+            SectionQuad {
+                min: min - grow,
+                max: max + grow,
+                alpha,
+            }
+        } else {
+            SectionQuad { min, max, alpha }
+        }
+    };
+    let mut out = Vec::new();
+    // Solid runs of the row being read, with the row they started in.
+    let mut open: std::collections::HashMap<(u32, u32), u32> = Default::default();
+    for row in 0..h as u32 {
+        let line = &image[row as usize * w..(row as usize + 1) * w];
+        let mut now: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let mut c = 0usize;
+        while c < w {
+            let v = line[c];
+            if v < 255 {
+                // A partly covered pixel on an edge.
+                if v > 0 {
+                    out.push(quad(c as u32, c as u32 + 1, row, row + 1, v as f32 / 255.0));
+                }
+                c += 1;
+                continue;
+            }
+            let c0 = c as u32;
+            while c < w && line[c] == 255 {
+                c += 1;
+            }
+            let run = (c0, c as u32);
+            let first = open.remove(&run).unwrap_or(row);
+            now.insert(run, first);
+        }
+        for ((c0, c1), first) in open.drain() {
+            out.push(quad(c0, c1, first, row, 1.0));
+        }
+        open = now;
+    }
+    for ((c0, c1), first) in open.drain() {
+        out.push(quad(c0, c1, first, h as u32, 1.0));
+    }
+    out
 }
 
 /// Adds coverage of the span `[a, b)` (pixel units) to one sub-row. Returns the columns it
@@ -617,5 +755,152 @@ mod tests {
             let (_, stats) = s.layer_image(k);
             assert_eq!(stats.lit_pixels, 3600.0, "layer {k}");
         }
+    }
+
+    #[test]
+    fn cross_section_is_the_layer_at_that_height() {
+        // A hollow box with a post inside: the cut removes the hollow, the post stays.
+        let body = cube(Vec3::new(-4.0, -2.0, 0.0), Vec3::new(4.0, 2.0, 2.0));
+        let cut: Vec<[Vec3; 3]> = cube(Vec3::new(-3.0, -1.0, 0.0), Vec3::new(3.0, 1.0, 3.0))
+            .into_iter()
+            .map(|[a, b, c]| [a, c, b])
+            .collect();
+        let keep = cube(Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 2.0));
+        let s = Slicer::with_cuts(body.clone(), cut.clone(), keep.clone(), raster(), 0.1, 4);
+        let (want, want_stats) = s.layer_image(5);
+        let (got, got_stats) = cross_section(
+            body.iter().copied(),
+            cut.iter().copied(),
+            keep.iter().copied(),
+            &raster(),
+            s.layer_z(5),
+            4,
+        );
+        assert_eq!(got, want);
+        assert_eq!(got_stats, want_stats);
+        // Nothing to cut: an empty image.
+        let (empty, stats) = cross_section(
+            body.iter().copied(),
+            cut.iter().copied(),
+            keep.iter().copied(),
+            &raster(),
+            9.0,
+            4,
+        );
+        assert!(empty.iter().all(|v| *v == 0));
+        assert_eq!(stats.bounds, None);
+    }
+
+    #[test]
+    fn window_raster_covers_a_model_away_from_the_plate_centre() {
+        // 4 x 2 mm at x 40..44, y -30..-28.
+        let body = cube(Vec3::new(40.0, -30.0, 0.0), Vec3::new(44.0, -28.0, 2.0));
+        let r = Raster::window(Vec2::new(40.0, -30.0), Vec2::new(44.0, -28.0), 64, 0.05);
+        assert!(r.width <= 64 && r.height <= 64, "{r:?}");
+        assert!((r.center - Vec2::new(42.0, -29.0)).length() < 1e-6);
+        let (img, stats) = cross_section(
+            body.iter().copied(),
+            std::iter::empty(),
+            std::iter::empty(),
+            &r,
+            1.0,
+            1,
+        );
+        assert_eq!(img.len(), r.width as usize * r.height as usize);
+        let px = 1.0 / (r.pixel_mm.x * r.pixel_mm.y) as f64;
+        assert!(
+            (stats.lit_pixels / px - 8.0).abs() < 0.5,
+            "{}",
+            stats.lit_pixels
+        );
+        // Every lit pixel lies in the right place.
+        for row in 0..r.height {
+            for col in 0..r.width {
+                let v = img[(row * r.width + col) as usize];
+                let x = r.center.x + (col as f32 + 0.5 - r.width as f32 / 2.0) * r.pixel_mm.x;
+                let y = r.center.y - (row as f32 + 0.5 - r.height as f32 / 2.0) * r.pixel_mm.y;
+                let inside = (40.0..44.0).contains(&x) && (-30.0..-28.0).contains(&y);
+                assert_eq!(v == 255, inside, "pixel {col},{row} at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn section_quads_cover_the_section() {
+        let body = cube(Vec3::new(-4.0, -2.0, 0.0), Vec3::new(4.0, 2.0, 2.0));
+        let r = Raster::window(Vec2::new(-4.0, -2.0), Vec2::new(4.0, 2.0), 80, 0.05);
+        let (img, _) = cross_section(
+            body.iter().copied(),
+            std::iter::empty(),
+            std::iter::empty(),
+            &r,
+            1.0,
+            4,
+        );
+        let quads = section_quads(&img, &r, 1.0);
+        // A box cut square: one solid rectangle, no soft edge pixels.
+        assert_eq!(quads.len(), 1, "{quads:?}");
+        let q = quads[0];
+        assert_eq!(q.alpha, 1.0);
+        assert!(
+            (q.min.x + 4.0).abs() < 0.06 && (q.max.x - 4.0).abs() < 0.06,
+            "{q:?}"
+        );
+        assert!(
+            (q.min.y + 2.0).abs() < 0.06 && (q.max.y - 2.0).abs() < 0.06,
+            "{q:?}"
+        );
+        assert_eq!(q.min.z, 1.0);
+        // Turned 30°: soft edge pixels appear and every solid pixel is still covered.
+        let (sin, cos) = (0.5f32, 0.866_025_4f32);
+        let turned = cube(Vec3::new(-4.0, -2.0, 0.0), Vec3::new(4.0, 2.0, 2.0))
+            .into_iter()
+            .map(|t| t.map(|v| Vec3::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos, v.z)))
+            .collect::<Vec<_>>();
+        let (lo, hi) = (Vec2::splat(-4.6), Vec2::splat(4.6));
+        let r = Raster::window(lo, hi, 120, 0.05);
+        let (img, stats) = cross_section(
+            turned.iter().copied(),
+            std::iter::empty(),
+            std::iter::empty(),
+            &r,
+            1.0,
+            4,
+        );
+        let quads = section_quads(&img, &r, 1.0);
+        let px = (r.pixel_mm.x * r.pixel_mm.y) as f64;
+        assert!(
+            (stats.lit_pixels * px - 32.0).abs() < 0.3,
+            "{}",
+            stats.lit_pixels * px
+        );
+        // The rectangles stay inside the window (their small overlap is a tenth of a pixel) and
+        // cover every fully covered pixel: no pin holes between them.
+        for q in &quads {
+            assert!(q.min.x >= lo.x - 0.02 && q.max.x <= hi.x + 0.02, "{q:?}");
+            assert!(q.min.y >= lo.y - 0.02 && q.max.y <= hi.y + 0.02, "{q:?}");
+        }
+        let (w, h) = (r.width as usize, r.height as usize);
+        let mut cover = vec![0f32; w * h];
+        for q in &quads {
+            let col = |x: f32| ((x - r.center.x) / r.pixel_mm.x + w as f32 / 2.0).floor() as i32;
+            let row = |y: f32| (-(y - r.center.y) / r.pixel_mm.y + h as f32 / 2.0).floor() as i32;
+            for rr in row(q.max.y).max(0) as usize..(row(q.min.y).min(h as i32) as usize) {
+                for cc in col(q.min.x).max(0) as usize..(col(q.max.x).min(w as i32) as usize) {
+                    cover[rr * w + cc] += q.alpha;
+                }
+            }
+        }
+        for (i, v) in img.iter().enumerate() {
+            if *v == 255 {
+                assert!(cover[i] >= 0.999, "pixel {i} is not covered");
+            }
+        }
+        assert!(quads.iter().any(|q| q.alpha < 1.0), "soft edges");
+        assert!(
+            quads.len() < 600,
+            "one run per row at most: {}",
+            quads.len()
+        );
     }
 }

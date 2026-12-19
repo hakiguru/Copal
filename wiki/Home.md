@@ -18,7 +18,8 @@
 > are checked, supports tied into a lattice. It also brings your own printers, tidy tool panels
 > and hotkeys for almost everything. **0.4** tilts models on all axes when it orients them, leaves
 > no support stubs on the model, adds pads and a grid as a base, a layer slider, the weight and
-> price of every print, and keys you can change.
+> price of every print, and keys you can change. **0.4.1** closes the cut of the layer slider with
+> the real cross-section of the layer, so a cut model shows what the printer prints.
 > Pages for planned features say which version brings them.
 
 ## Welcome
@@ -87,6 +88,8 @@ This wiki is the user guide. It grows together with the app.
 В 0.4 автоориентация наклоняет модель по всем осям (чемодан больше не ставится на торец),
 поддержки не оставляют «пеньков» на модели, появились основания «площадки» и «сетка», ползунок
 слоёв, вес и стоимость печати после нарезки и переназначаемые горячие клавиши.
+В 0.4.1 срез ползунка слоёв закрывается настоящим сечением слоя: на срезе видно то, что
+напечатает принтер.
 Вики пока на английском; русский интерфейс и страницы появятся позже.
 
 </details>

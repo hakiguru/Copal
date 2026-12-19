@@ -94,7 +94,7 @@ pub const APP_HELP: &[(&str, &str)] = &[
     ),
     (
         "view",
-        "view iso|top|front|side|fit | view overhangs [on|off] | view layers [on|off|<number>]  the 3D view",
+        "view iso|top|front|side|fit | view overhangs [on|off] | view cut <number>|all | view layers [on|off|<number>]  the 3D view",
     ),
 ];
 
@@ -126,6 +126,8 @@ pub fn app_arguments(line: &str) -> Vec<String> {
             "side",
             "fit",
             "overhangs",
+            "cut",
+            "all",
             "layers",
             "on",
             "off",
@@ -457,6 +459,13 @@ impl Workspace {
             "view" => match what {
                 "fit" => self.framed = false,
                 "overhangs" => self.show_overhangs = switch(self.show_overhangs),
+                "cut" => match arg {
+                    "all" | "off" | "none" => self.clear_cut(),
+                    n => match n.parse::<u32>() {
+                        Ok(n) => self.set_cut(n),
+                        Err(_) => return Err(usage),
+                    },
+                },
                 "layers" => {
                     match arg.parse::<u32>() {
                         Ok(n) => {

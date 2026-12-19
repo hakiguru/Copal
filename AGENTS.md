@@ -155,6 +155,10 @@ tools/ui-shot.sh        screenshot an app in a virtual display (Xvfb) to check t
 - The order in Prepare is orientation → hollow → drain holes → supports, and `object.prepare`
   does all of it. Supports look at the hollow and the holes, so they come last.
 - To look at a result without a screen: `copal-cli render project.copal -o out.png --view front`.
+- The layer slider of the 3D view cuts at the middle of the chosen layer and closes the cut with
+  the real cross-section of that layer (`copal_slice::cross_section` → `section_quads`, drawn in
+  `view3d.rs`), and the wall of a hollow is drawn where the cut opens it. A cut model must never
+  look like an empty shell. `view cut <number>|all` in the console, `copal-cli render --cut <n>`.
 - Supports never stand on faces buried inside another shell of the model (`Bvh::winding`), and
   short model-to-model supports are only for islands. The base under supports is raft, pads or grid
   (`SupportSet::rebuild_base`).
@@ -168,3 +172,6 @@ tools/ui-shot.sh        screenshot an app in a virtual display (Xvfb) to check t
 - Two themes, each dark or light: **Default** (neutral, simple orange outlines) and **Art** (amber
   crystal borders). Widgets never hard-code colors: take them from `Look::pal` (`palette.rs`)
   and draw outlines with `Look::outline`, which picks the right style. Default is what users see first.
+- `HANDOFF.md` in the repo root and `scratch/` are not tracked. They hold the notes of the last
+  session (state, open questions, how to run and check things on that machine) and its test
+  files. Read `HANDOFF.md` before starting; leave it for the next one.
