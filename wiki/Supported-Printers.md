@@ -6,12 +6,12 @@
 
 ## Current list
 
-Copal ships without printers. Every printer is a file you add yourself, and it stays 🧪
-Experimental until someone reports a print sliced by Copal.
+Copal ships no printers. Every printer is a file you add yourself, and it stays 🧪
+Experimental until someone reports a successful print sliced by Copal.
 
 | Printer | File |
 |---|---|
-| Elegoo Saturn 4 Ultra 16K | [`contrib/presets/printers/elegoo-saturn-4-ultra-16k.toml`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) in the repository: the project owner's printer, values read from files they printed |
+| None yet | Copal ships no printer files: add your own |
 
 Printer data comes from manufacturer specs; every printer file names its source. Copal writes
 `.goo` files today; more file formats come later, `.ctb` first.

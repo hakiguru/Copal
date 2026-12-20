@@ -38,7 +38,7 @@ impl ExposureSettings {
             return self.bottom_exposure_s;
         }
         // Steps down evenly; the last transition layer reaches the normal exposure.
-        // (Same steps as the files the owner printed: 29 s → 23.48 → 17.96 → … → 1.4 s.)
+        // (For example 30 s → 24.5 → 19.0 → … → 2.5 s with five transition layers.)
         let t = index - self.bottom_layers;
         if t < self.transition_layers {
             let step = (self.bottom_exposure_s - self.exposure_s) / self.transition_layers as f32;
@@ -255,10 +255,53 @@ impl PrintSettings {
     }
 }
 
+/// How many supports automatic generation places, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SupportLevel {
+    /// Islands, the start of the print and obvious overhangs, plus a wide grid on the faces
+    /// that look down steeply. The fewest marks.
+    Light,
+    /// Also the places that may break: thin parts that lean out or look down, and faces that
+    /// lean out further.
+    #[default]
+    Medium,
+    /// Everywhere a layer might fail to print: every face that looks down, however steep, and
+    /// thin parts of any size.
+    Heavy,
+}
+
+impl SupportLevel {
+    pub const ALL: [SupportLevel; 3] = [
+        SupportLevel::Light,
+        SupportLevel::Medium,
+        SupportLevel::Heavy,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SupportLevel::Light => "light",
+            SupportLevel::Medium => "medium",
+            SupportLevel::Heavy => "heavy",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<SupportLevel> {
+        match s {
+            "light" | "lite" => Some(SupportLevel::Light),
+            "medium" => Some(SupportLevel::Medium),
+            "heavy" | "careful" => Some(SupportLevel::Heavy),
+            _ => None,
+        }
+    }
+}
+
 /// How automatic and manual supports are built.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SupportSettings {
+    /// How many supports automatic generation places, and where.
+    pub level: SupportLevel,
     /// Diameter of the contact point on the model.
     pub tip_diameter_mm: f32,
     /// Length of the thin cone at the top.
@@ -298,6 +341,7 @@ pub struct SupportSettings {
 impl Default for SupportSettings {
     fn default() -> Self {
         Self {
+            level: SupportLevel::Medium,
             tip_diameter_mm: 0.45,
             tip_length_mm: 2.0,
             diameter_mm: 1.2,
@@ -421,15 +465,15 @@ mod tests {
         assert!(times[2] < 30.0 && times[2] > times[3] && times[3] > times[4]);
         assert!((times[4] - 2.0).abs() < 1e-5);
         assert_eq!(times[5], 2.0);
-        let lychee = ExposureSettings {
+        let example = ExposureSettings {
             bottom_layers: 5,
-            bottom_exposure_s: 29.0,
-            exposure_s: 1.4,
+            bottom_exposure_s: 30.0,
+            exposure_s: 2.5,
             transition_layers: 5,
             ..Default::default()
         };
-        assert!((lychee.exposure_of(5) - 23.48).abs() < 1e-4);
-        assert!((lychee.exposure_of(6) - 17.96).abs() < 1e-4);
+        assert!((example.exposure_of(5) - 24.5).abs() < 1e-4);
+        assert!((example.exposure_of(6) - 19.0).abs() < 1e-4);
     }
 
     #[test]
@@ -440,8 +484,8 @@ mod tests {
         assert!(text.contains("lift_speed"));
         let back: PrintSettings = toml::from_str(&text).unwrap();
         assert_eq!(back, s);
-        let partial: PrintSettings = toml::from_str("exposure_s = 1.4").unwrap();
-        assert_eq!(partial.exposure.exposure_s, 1.4);
+        let partial: PrintSettings = toml::from_str("exposure_s = 2.5").unwrap();
+        assert_eq!(partial.exposure.exposure_s, 2.5);
         assert_eq!(partial.motion, MotionSettings::default());
     }
 }

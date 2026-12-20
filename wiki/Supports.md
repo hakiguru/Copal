@@ -8,12 +8,23 @@ in the **Prepare** step, in **4 · Supports** of the tools panel on the left.
    stand. The defaults (tip 0.45 mm, body 1.2 mm) suit most models; big, heavy parts want more.
    Save your own mix as a preset there (**Supports presets** → name → **Save**).
 
-2. Pick where they go:
-   - **Everywhere** — a full set: islands, the lowest zone that touches down first, the free edges
-     of overhangs and the overhangs the model does not hold itself.
+2. Pick the **level** — how many supports and where (0.5):
+
+   | Level | Where supports go |
+   |---|---|
+   | **Light** | Islands, the start of the print and obvious overhangs, plus a wide grid on the faces that look down steeply. The fewest marks |
+   | **Medium** (the default) | Also the places that may break: thin parts that lean out or look down, and faces that lean out further |
+   | **Heavy** | Everywhere a layer might fail to print: every face that looks down, however steep, and thin parts of any size |
+
+   Picking a level makes the supports of the models that already have them again. Supports you
+   placed by hand stay. In the console: `supports.set level=light|medium|heavy`.
+
+3. Pick where they go:
+   - **Everywhere** — a full set for the level: islands, the lowest zone that touches down first,
+     the free edges of overhangs, the overhangs the model does not hold itself, and what the level adds.
    - **Islands only** — only the points that would print in mid-air. Few supports, for models that
      are mostly self-supporting.
-3. Press **Auto supports** (`Ctrl+U`). With a model selected only that model gets supports,
+4. Press **Auto supports** (`Ctrl+U`). With a model selected only that model gets supports,
    otherwise all of them. It runs in the background; a big model takes a few seconds. Right after,
    Copal checks the islands and says if all of them are held.
 
@@ -27,6 +38,11 @@ What the generator does, most important first:
 - lines up supports along the **free edges** of overhangs (a little inside the edge) and covers
   the overhangs that are left with an even honeycomb grid, denser near the plate where the peel
   force is highest. Supports near the plate are thicker: they carry the whole print,
+- covers the faces that **look down steeply** (less steeply than an overhang, down to 25° from
+  the vertical on Light, 15° on Medium, 5° on Heavy) with a wider grid: such faces print, but every
+  layer of them grows outwards and pulls on the film, so a model that stands on them is held badly,
+- on Medium and Heavy looks for **thin parts** (less than 2 mm, 4 mm on Heavy) where they lean
+  out or look down (Heavy: walls too): a thin part snaps under the pull of the layers above it,
 - bends a support around a part of the model below it, or lets it start on the model when there
   is no way down,
 - lets close supports **share a trunk**: a support next to another leans over and joins it, so
@@ -89,20 +105,35 @@ Choose the **Add** tool (`A`) and click on the model: a support goes exactly the
 part of what is already there:
 
 - next to another support it **leans over and joins it** as a branch (**Join the nearest support**),
-- otherwise it gets its own body down to the plate and is **tied to the trunks around it** with
-  braces (**Tie to neighbours with braces**).
+- otherwise it gets its own body down to the plate and is **tied to the trunks around it**: cross
+  braces where there is room for them, a bar where the supports are too short for braces
+  (**Tie to neighbours with braces**). It reaches further than the automatic ones (20 mm), so a new
+  support joins the structure instead of standing alone.
 
 Both switches show under the tools while **Add** is chosen. The first support on a model that sits
 on the plate lifts the model. Supports placed by hand stay when you run auto supports again.
+
+## Removing supports by hand
+Choose the **Erase** tool (`E`) and click a support: it goes, and everything that ties it to its
+neighbours goes with it. What is left is tied together again, so no support is left standing
+alone. The base on the plate is rebuilt under the feet that remain.
 
 ## Selecting, resizing and deleting
 Choose the **Select** tool (`B`) and click a support (it turns orange). **Shift+click** adds more.
 Then:
 - change **Body** and **Tip** diameter and press **Apply size**,
-- press **Delete** (the key or the button) to remove them with their braces,
+- press **Delete** (the key or the button) to remove them with their ties,
+- **Linked** adds everything tied to them: by a brace, or by standing on the same trunk. Delete
+  then removes the whole structure,
 - **Esc** or **Deselect** clears the selection.
 
 **Remove** (`Ctrl+Shift+U`) removes all supports of the selected model (or of all models).
+
+## Seen from below
+The base of the supports ends at the plate. Turn the view under the plate and the plate is in the
+way, like the real one: models and supports are hidden, and only the outline of the base is drawn
+on it — the raft, the bars of the lattice, the pads, the feet. `copal-cli render part.copal --view
+under` shows the same. Turn it off in **Settings → From below: only the base outline**.
 
 ## Islands check
 **Check islands** (`I`) looks for parts of a layer that nothing holds and marks them with red dots in the
@@ -119,6 +150,7 @@ holes too. Where a red dot stays, add a support by hand.
 ## Settings (Supports tab)
 | Setting | What it does |
 |---|---|
+| Level | Light, Medium or Heavy: how many supports automatic generation places, and where |
 | Tip diameter, tip length | the contact point on the model |
 | Diameter | the body of a support |
 | Base diameter | the foot on the raft |
@@ -147,6 +179,7 @@ supports clear 1
 supports.add id=1 x=10 y=-4 z=22     # one support at a point on the model
 supports.remove id=1 sid=4,7
 supports.resize id=1 sid=4 diameter=1.2 tip=0.5
+supports.set level=heavy             # light, medium or heavy
 supports.set base=pads               # pads or raft; raft=false for none
 supports.base id=1                   # rebuild the base under model 1's supports
 ```

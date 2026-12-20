@@ -21,7 +21,7 @@ So Copal treats calibration as a first-class feature, not a hidden tool.
 5. **Optional XY test.** Print a gauge, measure with calipers, enter the numbers → Copal computes
    XY compensation and hole compensation.
 6. **Save as "my resin".** A personal preset like
-   `Anycubic ABS-Like Pro 2 · Grey · batch 2410 · 22 °C`, with the test date.
+   `Acme Tough Grey · batch 2501 · 22 °C`, with the test date.
 
 ## Extras
 

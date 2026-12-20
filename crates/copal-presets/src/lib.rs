@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use settings::{
     BaseKind, CostSettings, Currency, ExposureSettings, HollowSettings, LayoutSettings,
-    MotionSettings, PriceUnit, PrintSettings, SupportSettings,
+    MotionSettings, PriceUnit, PrintSettings, SupportLevel, SupportSettings,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -745,7 +745,7 @@ mod tests {
             brand: "My".into(),
             name: "Test".into(),
             color: "Grey".into(),
-            kind: "abs-like".into(),
+            kind: "tough".into(),
             based_on: None,
             profiles: vec![ResinProfile {
                 printer: "my/test-printer".into(),
@@ -770,16 +770,16 @@ mod tests {
         assert!(folder.join("README.txt").exists());
         // A minimal hand-written file dropped into the folder.
         std::fs::write(
-            folder.join("Grey 30um.toml"),
+            folder.join("Tough Grey.toml"),
             "[[profiles]]\nprinter = \"my/test-printer\"\nexposure_s = 1.6\n",
         )
         .unwrap();
         std::fs::write(folder.join("broken.toml"), "brand = \n").unwrap();
         std::fs::write(folder.join("empty.toml"), "name = \"Nothing\"\n").unwrap();
         let (lib, problems) = Library::load_checked(Some(&user));
-        let r = lib.resin("my/grey-30um").expect("dropped file is loaded");
+        let r = lib.resin("my/tough-grey").expect("dropped file is loaded");
         assert_eq!(r.brand, "My");
-        assert_eq!(r.name, "Grey 30um");
+        assert_eq!(r.name, "Tough Grey");
         let p = r.profile_for("my/test-printer").unwrap();
         assert_eq!(p.settings.exposure.exposure_s, 1.6);
         assert_eq!(
@@ -813,10 +813,10 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            user.delete_resin("my/grey-30um").unwrap(),
-            folder.join("Grey 30um.toml")
+            user.delete_resin("my/tough-grey").unwrap(),
+            folder.join("Tough Grey.toml")
         );
-        assert!(Library::load(Some(&user)).resin("my/grey-30um").is_none());
+        assert!(Library::load(Some(&user)).resin("my/tough-grey").is_none());
         let lyr = dir.path().join("x.lyr");
         std::fs::write(&lyr, "x").unwrap();
         assert!(matches!(
@@ -912,6 +912,6 @@ mod tests {
         assert_eq!(Kind::parse("supports"), Some(Kind::Supports));
         assert_eq!(Kind::parse("support"), Some(Kind::Supports));
         assert_eq!(Kind::parse("hollow"), Some(Kind::Hollow));
-        assert_eq!(slug("ABS-Like Pro 2 (grey)"), "abs-like-pro-2-grey");
+        assert_eq!(slug("Tough Grey (50 um)"), "tough-grey-50-um");
     }
 }

@@ -1,6 +1,6 @@
 Every kind of help counts.
 
-- **Test printers** — print a test file and report. This is the most valuable help right now.
+- **Test your printer** — print a test file and report. This is the most valuable help right now.
 - **Share resin settings** from the calibration wizard.
 - **Report bugs** and ideas in [Issues](https://github.com/hakiguru/Copal/issues).
 - **Translate** the interface (English and Russian first, more later).

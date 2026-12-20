@@ -23,6 +23,8 @@ struct CopalApp {
 impl CopalApp {
     fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Self {
         let settings = Settings::load_or_default();
+        settings.apply_at_startup();
+        cc.egui_ctx.set_zoom_factor(settings.ui_scale);
         let look = Look::new(&cc.egui_ctx, Edition::Full, &settings);
         let mut ws = Workspace::new(settings);
         open_args(&mut ws, files);
@@ -52,6 +54,7 @@ impl eframe::App for CopalApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         if self.ws.take_settings_changed() {
             self.look.apply(ui.ctx(), &self.ws.settings);
+            ui.ctx().set_zoom_factor(self.ws.settings.ui_scale);
         }
         let look = &self.look;
         let p = look.pal;
@@ -59,6 +62,7 @@ impl eframe::App for CopalApp {
         ws.poll_export(ui.ctx());
         ws.poll_prep_job(ui.ctx());
         ws.poll_presets(ui.ctx());
+        ws.autosave_tick();
         ws.dropped_files(ui);
         ws.hotkeys(ui);
         let title = ws.title();
@@ -108,8 +112,10 @@ impl eframe::App for CopalApp {
                     {
                         ws.show_history = !ws.show_history;
                     }
-                    if b(ui, "Preferences")
-                        .on_hover_text("Theme, colors, gizmo size (Ctrl+,)")
+                    if b(ui, "Settings")
+                        .on_hover_text(
+                            "Everything you can set: look, 3D view, files, slicing (Ctrl+,)",
+                        )
                         .clicked()
                     {
                         ws.show_settings = !ws.show_settings;

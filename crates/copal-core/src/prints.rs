@@ -178,7 +178,27 @@ impl PrintHistory {
             std::fs::write(folder.join(PREVIEW), png)?;
         }
         self.write(&record)?;
+        let keep = crate::settings::Settings::load_or_default().history_limit as usize;
+        if keep > 0 {
+            self.prune(keep);
+        }
         Ok(record)
+    }
+
+    /// Removes the oldest exports until at most `keep` are left.
+    pub fn prune(&self, keep: usize) {
+        let mut ids: Vec<String> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join(RECORD).is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        // The ids start with a time stamp, so their order is the order of the prints.
+        ids.sort();
+        for id in ids.iter().take(ids.len().saturating_sub(keep)) {
+            let _ = std::fs::remove_dir_all(self.dir.join(id));
+        }
     }
 
     fn write(&self, record: &PrintRecord) -> Result<(), HistoryError> {

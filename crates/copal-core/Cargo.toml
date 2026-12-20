@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 copal-mesh.workspace = true
 copal-presets.workspace = true
+rayon.workspace = true
 copal-supports.workspace = true
 glam.workspace = true
 serde.workspace = true

@@ -9,3 +9,6 @@
 # Notes of the last session and scratch files of whoever works in this checkout.
 /HANDOFF.md
 /scratch/
+
+# Personal presets and notes of the project owner: not part of Copal.
+/my-presets/

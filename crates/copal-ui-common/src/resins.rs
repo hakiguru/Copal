@@ -318,7 +318,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.add(
                 TextEdit::singleline(&mut self.resins.printer_name)
-                    .hint_text("name, e.g. Saturn in the garage")
+                    .hint_text("name, e.g. Printer 1 in the garage")
                     .desired_width((w - 70.0).max(80.0)),
             );
         });
@@ -398,8 +398,8 @@ impl Workspace {
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
                         for (label, text, hint) in [
-                            ("Brand", &mut f.brand, "Elegoo"),
-                            ("Model", &mut f.model, "Saturn 4 Ultra 16K"),
+                            ("Brand", &mut f.brand, "Acme"),
+                            ("Model", &mut f.model, "Printer 1"),
                         ] {
                             ui.label(RichText::new(label).color(p.text_weak));
                             ui.add(
@@ -455,7 +455,7 @@ impl Workspace {
                 }
                 ui.checkbox(&mut f.mirror_x, "Mirror the image left to right");
                 ui.checkbox(&mut f.mirror_y, "Mirror the image top to bottom")
-                    .on_hover_text("Elegoo printers need this. Check with a test print if unsure.");
+                    .on_hover_text("Most printers need this. Check with a test print if unsure.");
                 ui.checkbox(&mut f.tsmc, "Two-stage lift and retract");
                 let ready = f.complete();
                 ui.add_enabled_ui(ready, |ui| {
@@ -517,7 +517,7 @@ impl Workspace {
             .show(ui, |ui| {
                 for (label, text, hint) in [
                     ("Brand", &mut self.resins.brand, "My"),
-                    ("Name", &mut self.resins.name, "ABS-Like 30 µm"),
+                    ("Name", &mut self.resins.name, "Tough Grey 50 µm"),
                     ("Color", &mut self.resins.color, "Grey"),
                 ] {
                     ui.label(RichText::new(label).color(p.text_weak));
@@ -610,20 +610,20 @@ mod tests {
     fn the_printer_form_builds_the_command_and_the_id() {
         let mut f = PrinterForm::default();
         assert!(!f.complete());
-        f.brand = "Elegoo".into();
-        f.model = "Saturn 4 Ultra 16K".into();
-        f.resolution = [15120, 6230];
-        f.size_mm = [211.68, 118.37];
-        f.height_mm = 220.0;
+        f.brand = "Acme".into();
+        f.model = "Printer 1".into();
+        f.resolution = [11520, 5120];
+        f.size_mm = [218.88, 122.88];
+        f.height_mm = 200.0;
         f.mirror_y = true;
         f.tsmc = true;
         assert!(f.complete());
         assert_eq!(
             f.command(),
-            "presets add printer \"Elegoo Saturn 4 Ultra 16K\" brand=Elegoo \
-             resolution=15120,6230 size=211.68,118.37 height=220 format=goo \
+            "presets add printer \"Acme Printer 1\" brand=Acme \
+             resolution=11520,5120 size=218.88,122.88 height=200 format=goo \
              mirror_y=true tsmc=true"
         );
-        assert_eq!(f.id(), "my/elegoo-saturn-4-ultra-16k");
+        assert_eq!(f.id(), "my/acme-printer-1");
     }
 }

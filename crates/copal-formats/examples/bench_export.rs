@@ -44,7 +44,7 @@ fn main() {
     copal_core::set_library(lib);
     let mut s = Session::new(Document::new("bench"));
     s.run_script(&format!(
-        "project.set_printer printer=my/test-printer\nprint.set layer_height_mm=0.03 anti_aliasing={aa}"
+        "project.set_printer printer=my/test-printer\nprint.set layer_height_mm=0.05 anti_aliasing={aa}"
     ))
     .unwrap();
     let mesh = sphere(30.0, seg);

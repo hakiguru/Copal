@@ -31,6 +31,7 @@ impl eframe::App for LiteApp {
         ws.poll_export(ui.ctx());
         ws.poll_prep_job(ui.ctx());
         ws.poll_presets(ui.ctx());
+        ws.autosave_tick();
         ws.dropped_files(ui);
         ws.hotkeys(ui);
         let title = ws.title().replace("— Copal Slicer", "— Copal Slicer Lite");
@@ -91,7 +92,7 @@ impl eframe::App for LiteApp {
                         if ui.button("Arrange all   Shift+A").clicked() {
                             ws.run("object.arrange");
                         }
-                        if ui.button("Preferences…   Ctrl+,").clicked() {
+                        if ui.button("Settings…   Ctrl+,").clicked() {
                             ws.show_settings = true;
                         }
                     });
@@ -210,6 +211,8 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let settings = Settings::load_or_default();
+            settings.apply_at_startup();
+            cc.egui_ctx.set_zoom_factor(settings.ui_scale);
             let look = Look::new(&cc.egui_ctx, Edition::Lite, &settings);
             let mut ws = Workspace::new(settings);
             let (projects, models): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| {

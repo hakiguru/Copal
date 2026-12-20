@@ -82,7 +82,10 @@ pub const APP_HELP: &[(&str, &str)] = &[
         "panel",
         "panel tools|settings|console [on|off]  show or hide a side window",
     ),
-    ("preferences", "preferences  open the preferences window"),
+    (
+        "settings window",
+        "settings window  open the settings window",
+    ),
     (
         "select",
         "select <id>|next|prev|none  choose the model that tools work on",
@@ -90,7 +93,7 @@ pub const APP_HELP: &[(&str, &str)] = &[
     ("step", "step layout|prepare|export  go to a workflow step"),
     (
         "tool",
-        "tool move|rotate|scale | tool view|select|add|hole  pick the handles (Layout) or the click tool (Prepare)",
+        "tool move|rotate|scale | tool view|select|add|erase|hole  pick the handles (Layout) or the click tool (Prepare)",
     ),
     (
         "view",
@@ -100,14 +103,7 @@ pub const APP_HELP: &[(&str, &str)] = &[
 
 /// Names of the app-only console commands.
 pub const APP_COMMANDS: &[&str] = &[
-    "clear",
-    "hotkeys",
-    "panel",
-    "preferences",
-    "select",
-    "step",
-    "tool",
-    "view",
+    "clear", "hotkeys", "panel", "select", "step", "tool", "view",
 ];
 
 /// Words that can follow an app-only command, for Tab completion.
@@ -116,9 +112,12 @@ pub fn app_arguments(line: &str) -> Vec<String> {
     let word = rest.rsplit(' ').next().unwrap_or("");
     let options: &[&str] = match head {
         "panel" => &["tools", "settings", "console", "on", "off"],
+        "settings" => &["window"],
         "select" => &["next", "prev", "none"],
         "step" => &["layout", "prepare", "export"],
-        "tool" => &["move", "rotate", "scale", "view", "select", "add", "hole"],
+        "tool" => &[
+            "move", "rotate", "scale", "view", "select", "add", "erase", "hole",
+        ],
         "view" => &[
             "iso",
             "top",
@@ -167,8 +166,6 @@ pub struct Workspace {
     pub step: Step,
     pub tab: SettingsTab,
     pub gizmo_mode: gizmo::Mode,
-    /// Color faces that need supports.
-    pub show_overhangs: bool,
     pub show_settings: bool,
     pub show_history: bool,
     /// The window with every keyboard shortcut (F1).
@@ -199,6 +196,11 @@ pub struct Workspace {
     pub(crate) renderer: Arc<Mutex<Option<Result<Renderer, String>>>>,
     pub(crate) dialog: Option<FileDialog>,
     pub(crate) last_dir: Option<PathBuf>,
+    last_autosave: std::time::Instant,
+    /// A file the export wants to overwrite: the answer is awaited.
+    pending_overwrite: Option<PathBuf>,
+    /// The file the user agreed to overwrite.
+    confirmed_overwrite: Option<PathBuf>,
     pub export_job: Option<ExportJob>,
     pub last_export: Option<Result<ExportReport, String>>,
     pub(crate) preview: LayerPreview,
@@ -230,7 +232,9 @@ impl Workspace {
             step: Step::Layout,
             tab: SettingsTab::Object,
             gizmo_mode: gizmo::Mode::Move,
-            show_overhangs: false,
+            last_autosave: std::time::Instant::now(),
+            pending_overwrite: None,
+            confirmed_overwrite: None,
             show_settings: false,
             show_history: false,
             show_hotkeys: false,
@@ -323,8 +327,38 @@ impl Workspace {
 
     pub fn log(&mut self, kind: LineKind, text: impl Into<String>) {
         self.console.push((kind, text.into()));
-        if self.console.len() > 1000 {
-            self.console.drain(..200);
+        let keep = (self.settings.console_lines as usize).clamp(100, 10_000);
+        if self.console.len() > keep {
+            self.console.drain(..self.console.len() - keep);
+        }
+    }
+
+    /// Shows or hides the color of the faces that need supports (saved with the settings).
+    pub fn toggle_overhangs(&mut self) {
+        let mut s = self.settings.clone();
+        s.show_overhangs = !s.show_overhangs;
+        self.set_settings(s);
+    }
+
+    /// Saves a copy of an unsaved project every `autosave_minutes` (0 = never). Call every
+    /// frame; it does the work only when the time has come.
+    pub fn autosave_tick(&mut self) {
+        let minutes = self.settings.autosave_minutes;
+        if minutes == 0 || !self.shell.session.is_dirty() {
+            self.last_autosave = std::time::Instant::now();
+            return;
+        }
+        if self.last_autosave.elapsed().as_secs() < minutes as u64 * 60 {
+            return;
+        }
+        self.last_autosave = std::time::Instant::now();
+        let Some(dir) = copal_core::settings::data_dir() else {
+            return;
+        };
+        let path = dir.join("autosave.copal");
+        match copal_core::project::save(self.doc(), &path) {
+            Ok(()) => self.log(LineKind::Info, format!("Autosaved to {}", path.display())),
+            Err(e) => self.log(LineKind::Error, format!("autosave failed: {e}")),
         }
     }
 
@@ -353,7 +387,7 @@ impl Workspace {
                 self.console.clear();
                 return;
             }
-            "preferences" => {
+            "settings" if rest == "window" => {
                 self.show_settings = true;
                 return;
             }
@@ -467,7 +501,7 @@ impl Workspace {
             },
             "view" => match what {
                 "fit" => self.framed = false,
-                "overhangs" => self.show_overhangs = switch(self.show_overhangs),
+                "overhangs" => self.toggle_overhangs(),
                 "cut" => match arg {
                     "all" | "off" | "none" => self.clear_cut(),
                     n => match n.parse::<u32>() {
@@ -504,10 +538,11 @@ impl Workspace {
                         self.step = Step::Layout;
                     }
                     "view" | "look" => self.prep.tool = PrepTool::Look,
-                    "select" | "add" | "hole" => {
+                    "select" | "add" | "erase" | "hole" => {
                         self.prep.tool = match what {
                             "select" => PrepTool::Select,
                             "add" => PrepTool::AddSupport,
+                            "erase" => PrepTool::Erase,
                             _ => PrepTool::AddHole,
                         };
                         self.step = Step::Prepare;
@@ -619,7 +654,12 @@ impl Workspace {
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        let start = self.last_dir.clone().or_else(|| {
+        let remembered = self
+            .settings
+            .remember_last_folder
+            .then(|| PathBuf::from(&self.settings.last_folder))
+            .filter(|p| p.is_dir());
+        let start = remembered.or_else(|| self.last_dir.clone()).or_else(|| {
             self.session()
                 .path()
                 .and_then(|p| p.parent())
@@ -630,6 +670,34 @@ impl Workspace {
 
     /// Draws the open file dialog and acts on the result.
     pub fn dialogs(&mut self, ctx: &egui::Context, look: &crate::Look) {
+        // "The file is there. Overwrite it?"
+        if let Some(path) = self.pending_overwrite.clone() {
+            let mut answer = None;
+            egui::Window::new("Overwrite the file?")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(format!("{} already exists.", path.display()));
+                    ui.horizontal(|ui| {
+                        if ui.button("Overwrite").clicked() {
+                            answer = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            if let Some(yes) = answer {
+                self.pending_overwrite = None;
+                if yes {
+                    self.confirmed_overwrite = Some(path.clone());
+                    self.start_export(path);
+                }
+            }
+            if self.dialog.is_none() {
+                return;
+            }
+        }
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -638,6 +706,11 @@ impl Workspace {
         };
         let purpose = dialog.purpose;
         self.last_dir = Some(dialog.dir().to_path_buf());
+        if self.settings.remember_last_folder {
+            let mut s = self.settings.clone();
+            s.last_folder = dialog.dir().display().to_string();
+            self.set_settings(s);
+        }
         self.dialog = None;
         let Some(first) = paths.first().cloned() else {
             return;
@@ -697,6 +770,14 @@ impl Workspace {
             self.log(LineKind::Error, "an export is already running");
             return;
         }
+        if self.settings.export_ask_overwrite
+            && path.exists()
+            && self.confirmed_overwrite.as_ref() != Some(&path)
+        {
+            self.pending_overwrite = Some(path);
+            return;
+        }
+        self.confirmed_overwrite = None;
         let doc = self.doc().clone();
         if let Err(e) = copal_formats::export::project_printer(&doc)
             .and_then(|p| copal_formats::export::check_fits(&doc, &p))
@@ -831,7 +912,7 @@ impl Workspace {
         if on("export") {
             self.open_dialog(Purpose::Export);
         }
-        if on("preferences") {
+        if on("settings_window") {
             self.show_settings = !self.show_settings;
         }
 
@@ -859,7 +940,7 @@ impl Workspace {
             self.framed = false;
         }
         if on("overhangs") {
-            self.show_overhangs = !self.show_overhangs;
+            self.toggle_overhangs();
         }
         if on("layer_preview") && self.step == Step::Export {
             self.preview.show = !self.preview.show;
@@ -920,6 +1001,7 @@ impl Workspace {
                 ("tool_view", PrepTool::Look),
                 ("tool_select", PrepTool::Select),
                 ("tool_support", PrepTool::AddSupport),
+                ("tool_erase", PrepTool::Erase),
                 ("tool_hole", PrepTool::AddHole),
             ] {
                 if on(id) {

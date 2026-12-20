@@ -169,7 +169,7 @@ pub const ACTIONS: &[Action] = &[
     a("export", PROJECT, "Slice and export", "Ctrl+E"),
     a("undo", PROJECT, "Undo", "Ctrl+Z"),
     a("redo", PROJECT, "Redo", "Ctrl+Shift+Z, Ctrl+Y"),
-    a("preferences", PROJECT, "Preferences", "Ctrl+,"),
+    a("settings_window", PROJECT, "Settings", "Ctrl+,"),
     a("history", PROJECT, "Print history", "Ctrl+Shift+P"),
     a("shortcuts", PROJECT, "Keyboard shortcuts (this list)", "F1"),
     a("step_layout", STEPS, "Layout step", "1"),
@@ -299,6 +299,7 @@ pub const ACTIONS: &[Action] = &[
     a("tool_view", PREPARE, "Click tool: view", "V"),
     a("tool_select", PREPARE, "Click tool: select supports", "B"),
     a("tool_support", PREPARE, "Click tool: add a support", "A"),
+    a("tool_erase", PREPARE, "Click tool: remove a support", "E"),
     a("tool_hole", PREPARE, "Click tool: add a drain hole", "H"),
     a("auto_supports", PREPARE, "Auto supports", "Ctrl+U"),
     a(
@@ -365,7 +366,17 @@ impl Keymap {
         let keys = ACTIONS
             .iter()
             .map(|a| {
-                let user = s.keys.get(a.id).and_then(|t| Binding::parse_list(t));
+                // The window was called "preferences" before: its old keys still count.
+                let old = if a.id == "settings_window" {
+                    s.keys.get("preferences")
+                } else {
+                    None
+                };
+                let user = s
+                    .keys
+                    .get(a.id)
+                    .or(old)
+                    .and_then(|t| Binding::parse_list(t));
                 let keys = user.unwrap_or_else(|| Binding::parse_list(a.keys).unwrap_or_default());
                 (a.id, keys)
             })

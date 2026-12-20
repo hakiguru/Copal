@@ -82,6 +82,27 @@ const CAP_PIXELS: u32 = 1400;
 /// Supports reach this far into the model, so their face lies just under the model's.
 const CAP_SUPPORT_DZ: f32 = 0.01;
 
+/// The outline of the base of a set of supports on the plate, as lines. For the view from
+/// below the plate.
+fn base_outline(
+    set: &copal_core::supports::SupportSet,
+    shift: glam::Vec2,
+    z: f32,
+    color: [f32; 4],
+    lines: &mut Vec<ColorVertex>,
+) {
+    for [a, b] in set.base_outline() {
+        lines.push(ColorVertex {
+            pos: [a.x + shift.x, a.y + shift.y, z],
+            color,
+        });
+        lines.push(ColorVertex {
+            pos: [b.x + shift.x, b.y + shift.y, z],
+            color,
+        });
+    }
+}
+
 fn rgb(c: Color32) -> [f32; 3] {
     [
         c.r() as f32 / 255.0,
@@ -325,7 +346,15 @@ impl Workspace {
             let delta = response.drag_delta();
             let pos = response.interact_pointer_pos();
             match drag {
-                ViewDrag::Orbit => self.camera.orbit(delta.x, delta.y),
+                ViewDrag::Orbit => {
+                    let k = self.settings.orbit_speed
+                        * if self.settings.invert_orbit {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                    self.camera.orbit(delta.x * k, delta.y * k);
+                }
                 ViewDrag::Pan => self.camera.pan(rect, delta.x, delta.y),
                 ViewDrag::Gizmo {
                     id,
@@ -401,7 +430,12 @@ impl Workspace {
             if scroll != 0.0
                 && let Some(p) = pointer
             {
-                self.camera.zoom(rect, p, scroll);
+                let steps = if self.settings.invert_zoom {
+                    -scroll
+                } else {
+                    scroll
+                };
+                self.camera.zoom(rect, p, steps);
             }
         }
 
@@ -442,6 +476,9 @@ impl Workspace {
                 }
                 crate::prep::PrepTool::AddSupport => {
                     Some("Click on the model to add a support · Esc stops")
+                }
+                crate::prep::PrepTool::Erase => {
+                    Some("Click a support to remove it with its ties · Esc stops")
                 }
                 crate::prep::PrepTool::AddHole => {
                     Some("Click on the model to add a drain hole · Esc stops")
@@ -597,6 +634,18 @@ impl Workspace {
                     ));
                 }
             }
+            PrepTool::Erase => {
+                let tol = self.camera.mm_per_point(rect, self.camera.target) * 4.0;
+                let hit = crate::prep::pick_support(self.doc(), ray, tol);
+                let model_t = model_hit.map(|(_, p)| (p - ray.origin).length());
+                if let Some((o, s, t)) = hit
+                    && model_t.is_none_or(|mt| t < mt + 0.5)
+                {
+                    self.selected = Some(o);
+                    self.prep.selection.retain(|(x, y)| *x != o || *y != s);
+                    self.run(&format!("supports.remove id={o} sid={s}"));
+                }
+            }
             PrepTool::AddHole => {
                 if let Some((id, p)) = model_hit {
                     self.selected = Some(id);
@@ -631,21 +680,23 @@ impl Workspace {
         }
         let mut lines = Vec::new();
         let grid = rgba(p.grid, 1.0);
-        let mut x = 0.0;
-        while x <= w {
-            for s in [-1.0, 1.0] {
-                lines.push(v(s * x, -d, 0.02, grid));
-                lines.push(v(s * x, d, 0.02, grid));
+        if self.settings.show_grid {
+            let mut x = 0.0;
+            while x <= w {
+                for s in [-1.0, 1.0] {
+                    lines.push(v(s * x, -d, 0.02, grid));
+                    lines.push(v(s * x, d, 0.02, grid));
+                }
+                x += 10.0;
             }
-            x += 10.0;
-        }
-        let mut y = 0.0;
-        while y <= d {
-            for s in [-1.0, 1.0] {
-                lines.push(v(-w, s * y, 0.02, grid));
-                lines.push(v(w, s * y, 0.02, grid));
+            let mut y = 0.0;
+            while y <= d {
+                for s in [-1.0, 1.0] {
+                    lines.push(v(-w, s * y, 0.02, grid));
+                    lines.push(v(w, s * y, 0.02, grid));
+                }
+                y += 10.0;
             }
-            y += 10.0;
         }
         let edge = rgba(p.plate_edge, 1.0);
         let vol = rgba(p.text_faint, 0.35);
@@ -654,11 +705,16 @@ impl Workspace {
             let (a, b) = (corners[i], corners[(i + 1) % 4]);
             lines.push(v(a.0, a.1, 0.03, edge));
             lines.push(v(b.0, b.1, 0.03, edge));
-            lines.push(v(a.0, a.1, h, vol));
-            lines.push(v(b.0, b.1, h, vol));
-            lines.push(v(a.0, a.1, 0.0, vol));
-            lines.push(v(a.0, a.1, h, vol));
+            if self.settings.show_build_volume {
+                lines.push(v(a.0, a.1, h, vol));
+                lines.push(v(b.0, b.1, h, vol));
+                lines.push(v(a.0, a.1, 0.0, vol));
+                lines.push(v(a.0, a.1, h, vol));
+            }
         }
+        // Seen from below, the plate is in the way: nothing of what stands on it shows, only
+        // the outline of the base of the supports, drawn on the plate.
+        let below = self.settings.outline_below_plate && self.camera.eye().z < -1e-3;
 
         let selected = self.selected;
         // In Prepare a fully tinted model hides its supports: only a light tint there.
@@ -678,6 +734,9 @@ impl Workspace {
         // The wall of a hollow is only seen where the layer slider cuts the model.
         let cut_on = self.cut_height().is_some();
         for o in self.doc().objects() {
+            if below {
+                break;
+            }
             let color = if Some(o.id) == selected {
                 selected_color
             } else {
@@ -725,6 +784,12 @@ impl Workspace {
             })
             .collect();
         for (id, pos, set, m, holes) in prepared {
+            if below {
+                if let Some(set) = &set {
+                    base_outline(set, pos.truncate(), -0.02, rgba(p.accent, 0.9), &mut lines);
+                }
+                continue;
+            }
             if let Some(set) = set {
                 let c = crate::prep::support_mesh(&mut self.prep, id, &set, pos.z);
                 let model = Mat4::from_translation(Vec3::new(pos.x, pos.y, 0.0));
@@ -799,7 +864,9 @@ impl Workspace {
         // The cut of the layer slider is closed with the real cross-section of that layer: a
         // solid model looks solid, a hollow one shows its walls, and nothing shows through.
         self.refresh_cap();
-        if let Some(cap) = &self.preview.cap {
+        if let Some(cap) = &self.preview.cap
+            && !below
+        {
             // The same light a face gets that looks straight up.
             let lit = |base: [f32; 3]| {
                 let key = light.z.max(0.0);
@@ -836,7 +903,7 @@ impl Workspace {
                 }
             }
         }
-        let overhangs = self.show_overhangs || self.step == Step::Prepare;
+        let overhangs = self.settings.show_overhangs || self.step == Step::Prepare;
         Frame3d {
             view_proj: self.camera.view_projection(rect),
             light,
@@ -1065,7 +1132,7 @@ impl Workspace {
             self.framed = false;
         }
         ui.add_space(10.0);
-        let label = if self.show_overhangs || self.step == Step::Prepare {
+        let label = if self.settings.show_overhangs || self.step == Step::Prepare {
             "Overhangs: on"
         } else {
             "Overhangs"
@@ -1074,7 +1141,7 @@ impl Workspace {
             .on_hover_text("Color the faces that need supports (O). Always on in Prepare.")
             .clicked()
         {
-            self.show_overhangs = !self.show_overhangs;
+            self.toggle_overhangs();
         }
         if self.step == Step::Layout {
             // The three handles, right where the hand already is.

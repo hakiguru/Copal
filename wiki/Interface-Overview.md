@@ -1,7 +1,7 @@
 ## Copal
 
 - **Top bar** — the steps **Layout → Prepare → Export** (keys `1` `2` `3`), printer and resin
-  pickers, Open, Save, History, Preferences and **Keys** (the list of shortcuts, `F1`, where you
+  pickers, Open, Save, History, Settings and **Keys** (the list of shortcuts, `F1`, where you
   can change any of them).
 - **Tools** (left) — change with the step. Buttons of one kind stand in a row and have the same
   size. Layout: import, open from the print history, move / rotate / scale, on plate, center, reset,
@@ -45,16 +45,23 @@ AppImage and the `.tar.gz` write their own entry into `~/.local/share/applicatio
 start (and update the path when you move the AppImage). If the dock still shows a gear, close the
 app and start it once more.
 
-## Themes
+## Settings
 
-Open **Preferences** (top bar, or Ctrl+,):
+Open **Settings** (top bar, or Ctrl+,). Changes apply at once and are saved; Copal, Copal Lite and
+copal-cli share them.
 
-- **Default** — calm colors with simple orange outlines.
-- **Art** — warm amber with crystal borders, like the logo.
+- **Look** — theme **Default** (calm colors with simple orange outlines) or **Art** (warm amber
+  with crystal borders, like the logo), each in **dark** and **light**; size of the interface.
+- **3D view** — gizmo size, turn speed, grid, build volume, overhang colors, what is shown from
+  below the plate, inverted turn and zoom.
+- **Prepare** — support level of a new project, island check after adding supports.
+- **Files** — autosave, remembering the last folder, asking before an export overwrites a file.
+- **Print history and slicing** — how many exports the history keeps, threads for slicing.
+- **Console** — how many lines it keeps.
+- **Keyboard** — the list of shortcuts.
 
-Both come in **dark** and **light**. The choice is saved and shared by Copal, Copal Lite and
-copal-cli. From the console: `settings theme=art mode=light`; from the terminal:
-`copal-cli settings theme=art mode=light`.
+From the console: `settings theme=art mode=light`; from the terminal:
+`copal-cli settings theme=art mode=light`. `copal-cli settings` lists every setting.
 
 ## Console
 
@@ -72,4 +79,4 @@ The console reaches everything the mouse does. On top of the shell commands the 
 | `view overhangs [on\|off]`, `view cut <number>\|all`, `view layers [on\|off\|<number>]` | Overhang colours, layer slider, layer preview |
 | `tool move\|rotate\|scale`, `tool view\|select\|add\|hole` | The handles (Layout) or the click tool (Prepare) |
 | `panel tools\|settings\|console [on\|off]` | Show or hide a side window |
-| `hotkeys`, `preferences`, `clear` | List the shortcuts, open Preferences, empty the console |
+| `hotkeys`, `settings window`, `clear` | List the shortcuts, open Settings, empty the console |

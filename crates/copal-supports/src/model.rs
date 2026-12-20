@@ -212,6 +212,55 @@ impl SupportSet {
         }
     }
 
+    /// The outline of the base on the plate as line segments (relative XY): the raft, the
+    /// pads, the bars of the lattice and, without a base, the feet. For the view from below
+    /// the plate, where nothing else of the supports shows.
+    pub fn base_outline(&self) -> Vec<[Vec2; 2]> {
+        let mut out: Vec<[Vec2; 2]> = Vec::new();
+        let mut closed = |pts: &[Vec2]| {
+            for i in 0..pts.len() {
+                out.push([pts[i], pts[(i + 1) % pts.len()]]);
+            }
+        };
+        let circle = |c: Vec2, r: f32| -> Vec<Vec2> {
+            (0..16)
+                .map(|k| {
+                    let a = k as f32 / 16.0 * std::f32::consts::TAU;
+                    c + Vec2::new(a.cos(), a.sin()) * r
+                })
+                .collect()
+        };
+        if !self.raft.is_empty() {
+            closed(&self.raft);
+        }
+        for c in &self.pads {
+            closed(&circle(*c, self.pad_diameter / 2.0));
+        }
+        let w = self.bar_width() / 2.0;
+        for [a, b] in &self.bars {
+            let d = (*b - *a).normalize_or_zero();
+            if d == Vec2::ZERO {
+                continue;
+            }
+            let side = d.perp() * w;
+            let (a, b) = (*a - d * w, *b + d * w);
+            closed(&[a - side, b - side, b + side, a + side]);
+        }
+        if !self.has_base() {
+            let mut feet: Vec<Vec2> = Vec::new();
+            for s in self.plate_feet() {
+                let c = s.column_top().truncate();
+                if !feet.iter().any(|f| f.distance(c) < 0.05) {
+                    feet.push(c);
+                }
+            }
+            for c in feet {
+                closed(&circle(c, self.base_diameter / 2.0));
+            }
+        }
+        out
+    }
+
     /// Lowest point of the supports relative to the object, for checks.
     pub fn plate_feet(&self) -> impl Iterator<Item = &Support> {
         self.supports.iter().filter(|s| s.foot == Foot::Plate)
@@ -441,12 +490,19 @@ mod tests {
         });
         set.rebuild_raft(true, 2.0);
         assert!(set.raft.len() >= 8);
+        // The outline of the base seen from below: the raft, the bars of the lattice.
+        assert_eq!(set.base_outline().len(), set.raft.len());
         set.rebuild_base(Some(BaseKind::Pads), 2.0);
+        assert_eq!(set.base_outline().len(), 4, "one bar, four sides");
         // Small feet on the plate and a bar between them.
         assert!(set.raft.is_empty() && set.pads.is_empty() && set.bars.len() == 1);
         assert!(set.has_base() && set.raft_top() == 0.0);
         set.rebuild_raft(true, 2.0);
         assert_eq!(set.bars.len(), 1, "the kind of base stays");
+        // Without a base the outline is the feet themselves.
+        set.raft.clear();
+        set.bars.clear();
+        assert_eq!(set.base_outline().len(), 32, "two feet, sixteen sides each");
         let json = serde_json::to_string(&set).unwrap();
         let back: SupportSet = serde_json::from_str(&json).unwrap();
         assert_eq!(back, set);

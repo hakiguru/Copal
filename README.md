@@ -136,7 +136,7 @@ The user guide lives in the [wiki](https://github.com/hakiguru/Copal/wiki).
 
 Both come in dark and light.
 
-Switch in **Preferences** (Ctrl+,), in the console with `settings theme=art`, or from the terminal with
+Switch in **Settings** (Ctrl+,), in the console with `settings theme=art`, or from the terminal with
 `copal-cli settings theme=art mode=light`.
 
 ## Calibrate your own resin
@@ -176,9 +176,9 @@ cargo run --release -p copal-cli -- --help
 **Try the terminal tool:**
 
 ```sh
-copal-cli presets add printer "Saturn 4 Ultra 16K" brand=Elegoo resolution=15120,6230 \
-  size=211.68,118.37 height=220 format=goo mirror_y=true tsmc=true   # your printer, once
-copal-cli new part.copal --printer my/saturn-4-ultra-16k
+copal-cli presets add printer "Printer 1" brand=Acme resolution=11520,5120 \
+  size=218.88,122.88 height=200 format=goo mirror_y=true tsmc=true   # your printer, once
+copal-cli new part.copal --printer my/printer-1
 copal-cli import part.copal model.stl
 copal-cli run part.copal object.rotate id=1 x=30
 copal-cli export part.copal -o part.goo   # slice; also saved to the print history

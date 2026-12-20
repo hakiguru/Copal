@@ -244,6 +244,17 @@ impl Command for SetSettings {
                 command: self.name().to_string(),
                 arg: k.clone(),
             })?;
+            if self.section == Section::Supports
+                && k == "level"
+                && copal_presets::SupportLevel::parse(raw).is_none()
+            {
+                return Err(CommandError::BadValue {
+                    command: self.name().to_string(),
+                    arg: k.clone(),
+                    value: raw.clone(),
+                    reason: "expected light, medium or heavy".into(),
+                });
+            }
             let new = parse_like(old, raw).map_err(|reason| CommandError::BadValue {
                 command: self.name().to_string(),
                 arg: k.clone(),

@@ -10,22 +10,22 @@ for inspection and conversion.
 
 | Format | Used by | Notes |
 |---|---|---|
-| `.goo` | Elegoo (Saturn 4 Ultra, Mars 5 Ultra and newer) | **Writer and reader done (0.1).** Header, previews, per-layer motion, RLE with checksum. Checked by reading every layer of files from another slicer and re-encoding them. Image orientation confirmed against Lychee (0.2). |
+| `.goo` | Elegoo (newer models) | **Writer and reader done (0.1).** Header, previews, per-layer motion, RLE with checksum. Checked by reading every layer of files from another slicer and re-encoding them. Image orientation confirmed against Lychee (0.2). |
 | `.ctb` | Chitu boards: older Elegoo, Phrozen, Uniformation, many others | Several versions; newer ones are encrypted. Planned for 0.2. |
 
 ### `.goo` notes
 
 - Layer `z` in the file is the top of the layer: `(i + 1) × layer height`.
 - Transition layers step from the bottom exposure to the normal one in equal steps; the last
-  transition layer already uses the normal exposure (29 → 23.48 → 17.96 → … → 1.4 s).
+  transition layer already uses the normal exposure.
 - Volume in the header is in mm³.
-- Files from Lychee 7.6.6 contain only black and white pixels even with anti-aliasing level 8 in the
-  header. Copal writes real grey edge pixels when anti-aliasing is on.
+- A file from Lychee 7.6.6 contained only black and white pixels even with anti-aliasing level 8 in
+  the header. Copal writes real grey edge pixels when anti-aliasing is on.
 - **Image orientation (confirmed 2026-10-26):** for printers with `mirror_y` the image is flipped in
-  Y. `assets/test-models/orientation-F.stl` sliced by Lychee 7.6.6 and by Copal for the Saturn 4
-  Ultra 16K: layer 20 is the same F, same way round; the only difference is a 2-pixel (0.028 mm)
-  shift in X from where each slicer centers the model. Compared with
-  `copal-cli inspect --layer 20 --png`. The format becomes *stable* after a real print.
+  Y. `assets/test-models/orientation-F.stl` sliced by Lychee 7.6.6 and by Copal: layer 20 is the
+  same F, same way round; the only difference is a 2-pixel shift in X from where each slicer
+  centers the model. Compared with `copal-cli inspect --layer 20 --png`. The format becomes
+  *stable* after a real print.
 - `tools/goocheck` (Go, standard library only) reads a `.goo` file without the Rust writer and
   checks its structure, the exposures, the resin volume and, with `-islands`, that every part of
   a layer stands on the layer below.
@@ -69,6 +69,6 @@ for inspection and conversion.
 
 | Protocol | Printers | When |
 |---|---|---|
-| SDCP (Chitu / CBD, over Wi-Fi) | Elegoo Saturn 4 Ultra and other recent Chitu-board printers | 0.8 |
+| SDCP (Chitu / CBD, over Wi-Fi) | Elegoo and other recent Chitu-board printers | 0.8 |
 | NanoDLP HTTP API | NanoDLP printers | 0.8 |
 | Others (Anycubic, Creality) | depends on public docs | later |

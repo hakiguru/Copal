@@ -1,5 +1,5 @@
 //! Panels both apps use: step tabs, tools, settings tabs, scene list, console, status line,
-//! preferences and the print history.
+//! settings and the print history.
 
 use copal_core::presets::Kind;
 use copal_core::prints::Outcome;
@@ -1161,6 +1161,15 @@ impl Workspace {
                 .small()
                 .color(look.pal.text_faint),
         );
+        widgets::section(ui, look, "Level");
+        let level = copal_core::supports::SupportLevel::ALL
+            .iter()
+            .position(|l| *l == s.level);
+        if let Some(i) = widgets::choice_row(ui, look, &crate::prep::LEVELS, level)
+            && copal_core::supports::SupportLevel::ALL[i] != s.level
+        {
+            self.set_support_level(copal_core::supports::SupportLevel::ALL[i]);
+        }
         widgets::section(ui, look, "Shape");
         egui::Grid::new("supports")
             .num_columns(2)
@@ -1799,45 +1808,118 @@ impl Workspace {
 
     // --------------------------------------------------------------------------- windows
 
-    /// The preferences window. Changes apply at once and are saved.
+    /// The settings window. Changes apply at once and are saved.
     pub fn settings_window(&mut self, ctx: &egui::Context, look: &Look) {
         let mut open = self.show_settings;
         let mut s: Settings = self.settings.clone();
-        egui::Window::new("Preferences")
+        egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
-            .default_width(340.0)
+            .resizable(true)
+            .default_size([430.0, 760.0])
             .show(ctx, |ui| {
-                widgets::section(ui, look, "Theme");
-                ui.radio_value(&mut s.theme, ThemeStyle::Default, "Default — calm colors, orange outlines");
-                ui.radio_value(&mut s.theme, ThemeStyle::Art, "Art — amber crystal borders");
-                widgets::section(ui, look, "Colors");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut s.mode, ColorMode::Dark, "Dark");
-                    ui.radio_value(&mut s.mode, ColorMode::Light, "Light");
-                });
-                widgets::section(ui, look, "3D view");
-                ui.horizontal(|ui| {
-                    ui.label("Gizmo size");
-                    let (lo, hi) = copal_core::settings::GIZMO_SIZES;
-                    ui.add(egui::Slider::new(&mut s.gizmo_size, lo..=hi).step_by(0.1));
-                });
-                widgets::section(ui, look, "Keyboard");
-                if widgets::button(ui, look, ButtonKind::Normal, "Show shortcuts")
-                    .on_hover_text("Every key Copal listens to (F1)")
-                    .clicked()
-                {
-                    self.show_hotkeys = true;
+                fn check(ui: &mut Ui, label: &str, hint: &str, v: &mut bool) {
+                    ui.checkbox(v, label).on_hover_text(hint);
                 }
-                ui.add_space(8.0);
-                let where_ = Settings::path().map(|p| p.display().to_string()).unwrap_or_default();
-                ui.label(RichText::new(format!("Saved to {where_}")).small().color(look.pal.text_faint));
-                ui.label(
-                    RichText::new("Also: `settings` in copal-cli, e.g. copal-cli settings theme=art mode=light")
-                        .small()
-                        .color(look.pal.text_faint),
-                );
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    widgets::section(ui, look, "Look");
+                    ui.radio_value(&mut s.theme, ThemeStyle::Default, "Default — calm colors, orange outlines");
+                    ui.radio_value(&mut s.theme, ThemeStyle::Art, "Art — amber crystal borders");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.mode, ColorMode::Dark, "Dark");
+                        ui.radio_value(&mut s.mode, ColorMode::Light, "Light");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Interface size");
+                        ui.add(egui::Slider::new(&mut s.ui_scale, 0.7..=2.0).step_by(0.05));
+                    });
+
+                    widgets::section(ui, look, "3D view");
+                    ui.horizontal(|ui| {
+                        ui.label("Gizmo size");
+                        let (lo, hi) = copal_core::settings::GIZMO_SIZES;
+                        ui.add(egui::Slider::new(&mut s.gizmo_size, lo..=hi).step_by(0.1));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Turn speed");
+                        ui.add(egui::Slider::new(&mut s.orbit_speed, 0.3..=3.0).step_by(0.1));
+                    });
+                    check(ui, "Grid on the plate", "The lines every 10 mm", &mut s.show_grid);
+                    check(ui, "Build volume", "The box of the printer's build volume", &mut s.show_build_volume);
+                    check(ui, "Color overhangs", "Faces that need supports are colored", &mut s.show_overhangs);
+                    check(
+                        ui,
+                        "From below: only the base outline",
+                        "Seen from under the plate, the plate hides everything: only the outline of the base of the supports is drawn",
+                        &mut s.outline_below_plate,
+                    );
+                    check(ui, "Turn the view the other way", "Orbit with the mouse inverted", &mut s.invert_orbit);
+                    check(ui, "Wheel up zooms out", "Zoom with the wheel inverted", &mut s.invert_zoom);
+
+                    widgets::section(ui, look, "Prepare");
+                    ui.horizontal(|ui| {
+                        ui.label("Support level of a new project");
+                        for level in copal_core::supports::SupportLevel::ALL {
+                            ui.radio_value(&mut s.default_support_level, level, level.name());
+                        }
+                    });
+                    check(
+                        ui,
+                        "Check islands after adding supports",
+                        "Looks for parts that would print in mid-air every time supports are added",
+                        &mut s.check_islands_after_supports,
+                    );
+
+                    widgets::section(ui, look, "Files");
+                    ui.horizontal(|ui| {
+                        ui.label("Autosave every");
+                        ui.add(egui::Slider::new(&mut s.autosave_minutes, 0..=120).suffix(" min"));
+                    });
+                    ui.label(
+                        RichText::new("A copy of an unsaved project goes to the data folder as autosave.copal")
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
+                    check(ui, "Remember the last folder", "File dialogs start where you were last", &mut s.remember_last_folder);
+                    check(ui, "Ask before overwriting", "An export never overwrites a file without asking", &mut s.export_ask_overwrite);
+
+                    widgets::section(ui, look, "Print history and slicing");
+                    ui.horizontal(|ui| {
+                        ui.label("Exports kept in the history");
+                        ui.add(egui::Slider::new(&mut s.history_limit, 0..=2000).suffix(" (0 = all)"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Threads for slicing");
+                        ui.add(egui::Slider::new(&mut s.slice_threads, 0..=64).suffix(" (0 = all)"));
+                    });
+                    ui.label(
+                        RichText::new("The number of threads applies from the next start")
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
+
+                    widgets::section(ui, look, "Console");
+                    ui.horizontal(|ui| {
+                        ui.label("Lines kept");
+                        ui.add(egui::Slider::new(&mut s.console_lines, 100..=10_000));
+                    });
+
+                    widgets::section(ui, look, "Keyboard");
+                    if widgets::button(ui, look, ButtonKind::Normal, "Show shortcuts")
+                        .on_hover_text("Every key Copal listens to (F1)")
+                        .clicked()
+                    {
+                        self.show_hotkeys = true;
+                    }
+                    ui.add_space(8.0);
+                    let where_ = Settings::path().map(|p| p.display().to_string()).unwrap_or_default();
+                    ui.label(RichText::new(format!("Saved to {where_}")).small().color(look.pal.text_faint));
+                    ui.label(
+                        RichText::new("Also: `settings` in the console or copal-cli, e.g. settings theme=art mode=light")
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
+                });
             });
         self.show_settings = open;
         self.set_settings(s);

@@ -3,13 +3,13 @@
 ## Quick start
 
 ```sh
-copal-cli presets add printer "Saturn 4 Ultra 16K" brand=Elegoo resolution=15120,6230 \
-  size=211.68,118.37 height=220 format=goo mirror_y=true tsmc=true   # your printer, once
-copal-cli new part.copal --printer my/saturn-4-ultra-16k
+copal-cli presets add printer "Printer 1" brand=Acme resolution=11520,5120 \
+  size=218.88,122.88 height=200 format=goo mirror_y=true tsmc=true   # your printer, once
+copal-cli new part.copal --printer my/printer-1
 copal-cli import part.copal model.stl other.obj --arrange
 copal-cli run part.copal object.prepare id=1 hollow=true   # turn, hollow, drain holes, supports
 copal-cli render part.copal -o part.png                    # a picture of the result
-copal-cli run part.copal print.set exposure_s=1.4 bottom_exposure_s=29
+copal-cli run part.copal print.set exposure_s=2.5 bottom_exposure_s=30
 copal-cli export part.copal -o part.goo
 ```
 
@@ -35,7 +35,7 @@ That is a whole print from a model file, without opening a window.
 | `inspect <file.goo> [--layer N --png out.png]` | Check a printer file, save a layer as a picture |
 | `render <file> [-o out.png] [--view iso] [--size 1200] [--cut <layer>]` | A picture of the plate: models grey, supports orange. Views: `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `under`. `--cut` shows the plate up to that layer, closed with the real cross-section, like the layer slider |
 | `commands` | Every document command with its arguments |
-| `settings [theme=…] [mode=…] [gizmo=…] [key.<action>=…]` | The app look and keyboard shortcuts (`key.orient=Ctrl+Shift+O`) |
+| `settings [key=value …]` | The app settings: `theme`, `mode`, `scale`, `gizmo`, `grid`, `volume`, `overhangs`, `below`, `orbit`, `invert_orbit`, `invert_zoom`, `level`, `islands_check`, `autosave`, `last_folder`, `folder`, `overwrite`, `history`, `threads`, `console`, `key.<action>` (e.g. `key.orient=Ctrl+Shift+O`). Without arguments it prints them all |
 
 Add `--json` for machine-readable output, `--dry-run` to `run` and `script` to test without saving.
 
@@ -83,8 +83,8 @@ copal-cli run part.copal supports.auto id=1            # auto supports (mode=isl
 copal-cli run part.copal object.hollow id=1 thickness=2.5
 copal-cli run part.copal holes.auto id=1               # drain holes at the lowest points
 copal-cli run part.copal holes.add id=1 x=-14 y=-35 z=30 diameter=3   # as deep as the wall
-copal-cli presets add printer "Garage Saturn" brand=Elegoo resolution=11520,5120 size=218.88,122.88 height=220 format=goo mirror_y=true
-copal-cli presets save part.copal printer "Garage Saturn"   # the project's printer as your own template
+copal-cli presets add printer "Printer 1" brand=Acme resolution=11520,5120 size=218.88,122.88 height=200 format=goo mirror_y=true
+copal-cli presets save part.copal printer "Printer 1"   # the project's printer as your own template
 copal-cli presets import "My Printer.toml" "My Resin.toml"  # add printer and resin files
 copal-cli presets folder                               # where your printers and resins live
 ```

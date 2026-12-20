@@ -1,10 +1,8 @@
 ## Presets from the project
 There are none. A resin is personal: the same bottle prints differently on another printer, in
 another colour, from another batch, in a colder room. So every resin in Copal is your own (see
-below) or a file someone shared. The project owner's resin, Anycubic ABS-Like Resin Pro 2 Grey on
-the Elegoo Saturn 4 Ultra 16K (settings from real prints), is in
-[`contrib/presets`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) and is added
-with **Import file…**. Choosing a resin applies its settings for your printer.
+below) or a file someone shared, added with **Import file…**. Choosing a resin applies its
+settings for your printer.
 
 ## Your own presets (0.1)
 Every settings tab has a presets row (**Exposure presets**, **Supports presets**, …): **Load…**, a name
@@ -45,7 +43,7 @@ In a resin file the price goes into the profile:
 
 ```toml
 [[profiles]]
-printer = "my/saturn-4-ultra-16k"
+printer = "my/printer-1"
 resin_price = 2500          # per kilogram (or per litre with price_per = "l")
 price_per = "kg"
 currency = "₽"
@@ -61,14 +59,14 @@ and it disappears. Files that can't be read are listed in red with the reason. T
 `README.txt` with the format; the smallest file that works is:
 
 ```toml
-brand = "Anycubic"
-name = "ABS-Like Pro 2"
+brand = "Acme"
+name = "Tough Grey"
 color = "Grey"
 
 [[profiles]]
-printer = "my/saturn-4-ultra-16k"     # copal-cli printers lists the ids
-exposure_s = 1.4
-bottom_exposure_s = 29.0
+printer = "my/printer-1"     # copal-cli printers lists the ids
+exposure_s = 2.5
+bottom_exposure_s = 30.0
 ```
 
 Everything you leave out gets Copal's default. Add one `[[profiles]]` per printer.
@@ -78,7 +76,7 @@ From the terminal:
 copal-cli presets folder                         # where the folder is
 copal-cli presets import "Siraya Fast.toml"      # copy a file in
 copal-cli presets reload                         # check every file
-presets save resin ABS 30um brand=Anycubic color=Grey   # in the console or copal-cli shell
+presets save resin "Tough Grey" brand=Acme color=Grey   # in the console or copal-cli shell
 ```
 
 Lychee `.lyr` profiles are encrypted, so Copal can't read them. Copy the numbers from Lychee's

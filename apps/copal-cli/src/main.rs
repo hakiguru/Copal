@@ -30,10 +30,10 @@ enum Cmd {
         /// Project name (defaults to the file name).
         #[arg(long)]
         name: Option<String>,
-        /// Printer preset id, e.g. my/saturn-4-ultra-16k.
+        /// Printer preset id, e.g. my/printer-1.
         #[arg(long)]
         printer: Option<String>,
-        /// Resin preset id, e.g. my/grey-30um.
+        /// Resin preset id, e.g. my/tough-grey.
         #[arg(long)]
         resin: Option<String>,
         /// Overwrite the file if it exists.
@@ -329,14 +329,27 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             parts.push((&support_faces, [236, 150, 40]));
             parts.push((&model_faces, [184, 190, 200]));
-            let rgb = copal_formats::thumbnail::render_parts_cut(
-                &parts,
-                size,
-                size,
-                [24, 26, 30],
-                angle,
-                cut_z,
-            );
+            let rgb = if angle.pitch_deg < 0.0 {
+                // From below the plate hides everything: only the outline of the base shows.
+                let (plate, lines) = copal_formats::export::plate_from_below(&session.doc, 0.3);
+                copal_formats::thumbnail::render_parts_cut(
+                    &[(&lines, [236, 150, 40]), (&plate, [40, 43, 50])],
+                    size,
+                    size,
+                    [24, 26, 30],
+                    angle,
+                    None,
+                )
+            } else {
+                copal_formats::thumbnail::render_parts_cut(
+                    &parts,
+                    size,
+                    size,
+                    [24, 26, 30],
+                    angle,
+                    cut_z,
+                )
+            };
             let out = output.unwrap_or_else(|| file.with_extension("png"));
             std::fs::write(&out, copal_formats::export::png(&rgb, size, size))
                 .map_err(|e| e.to_string())?;

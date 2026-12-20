@@ -9,19 +9,19 @@ The easiest way to make a file: "Add a printer by its numbers" (Settings → Pri
 or `presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm>
 format=<ext>` in the console. You can also choose a printer close to yours, "Save as my printer"
 (`presets save printer <name>`) and change the numbers in the file, copy a file someone shared
-with you, or write one:
+with you, or write one (the values below are only an example):
 
-    brand = "Elegoo"
-    model = "Saturn 4 Ultra 16K"
+    brand = "Acme"
+    model = "Printer 1"
 
     [screen]
-    resolution = [15120, 6230]       # pixels, X and Y
-    size_mm = [211.68, 118.37]       # size of the display area
+    resolution = [11520, 5120]       # pixels, X and Y
+    size_mm = [218.88, 122.88]       # size of the display area
     mirror_x = false
     mirror_y = true                  # flip the image top to bottom
 
     [build]
-    height_mm = 220.0
+    height_mm = 200.0
 
     [file]
     format = "goo"                   # the file the printer reads

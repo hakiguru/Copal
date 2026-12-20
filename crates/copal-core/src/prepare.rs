@@ -329,6 +329,12 @@ impl Command for EditSupports {
                 if set.remove(ids) == 0 {
                     return Err(CommandError::Invalid("no such supports".into()));
                 }
+                // What was tied to the removed supports is gone with them; what is left is tied
+                // to its neighbours again, so nothing stands alone.
+                let mut t = o.transform;
+                t.translation = position;
+                let scene = PrepScene::new(o, t);
+                copal_supports::relink(&mut set, &scene.target(), position, &settings);
                 set.rebuild_raft(settings.raft && set.has_base(), settings.raft_margin_mm);
             }
             SupportOp::Clear => set = SupportSet::default(),

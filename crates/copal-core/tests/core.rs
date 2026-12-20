@@ -25,7 +25,7 @@ fn test_library() -> copal_core::presets::Library {
             printer: "my/test-printer".into(),
             settings: PrintSettings {
                 exposure: ExposureSettings {
-                    layer_height_mm: 0.03,
+                    layer_height_mm: 0.05,
                     ..ExposureSettings::default()
                 },
                 motion: MotionSettings {
@@ -254,7 +254,7 @@ fn resin_applies_its_profile_and_undo_restores() {
         .unwrap();
     assert_eq!(s.doc.settings, before, "no resin yet, settings stay");
     s.run_line("project.set_resin resin=my/test").unwrap();
-    assert_eq!(s.doc.settings.print.exposure.layer_height_mm, 0.03);
+    assert_eq!(s.doc.settings.print.exposure.layer_height_mm, 0.05);
     assert_eq!(s.doc.settings.print.motion.lift_speed, [45.0, 180.0]);
     s.history.undo(&mut s.doc).unwrap();
     assert_eq!(s.doc.settings, before);
@@ -287,6 +287,23 @@ fn settings_commands_check_names_and_values() {
         assert!(s.run_line(bad).is_err(), "{bad} should fail");
     }
     assert_eq!(s.history.undo_labels().count(), 1);
+}
+
+#[test]
+fn the_support_level_is_a_setting() {
+    let mut s = session_with_cube();
+    s.run_line("supports.set level=heavy").unwrap();
+    assert_eq!(
+        s.doc.settings.supports.level,
+        copal_core::presets::SupportLevel::Heavy
+    );
+    s.history.undo(&mut s.doc).unwrap();
+    assert_eq!(
+        s.doc.settings.supports.level,
+        copal_core::presets::SupportLevel::Medium
+    );
+    let err = s.run_line("supports.set level=huge").unwrap_err();
+    assert!(err.to_string().contains("light, medium or heavy"), "{err}");
 }
 
 #[test]

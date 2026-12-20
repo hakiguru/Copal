@@ -66,16 +66,16 @@ Black-box study of LycheeSlicer and Chitubox, rules in `docs/RESEARCH.md`.
 - [x] `copal-shell`: one set of commands for the console and `copal-cli shell`
 - [x] CLI: import, export, history, presets, printers, resins, inspect
 - [x] **Confirm image orientation** of `.goo` files against Lychee with the F test model (0.2)
-- [ ] A test print on the Saturn 4 Ultra 16K
+- [ ] A test print on a real printer
 - [ ] Benchmarks in CI
 
-**Done when:** a model sliced by Copal prints correctly on the Saturn 4 Ultra 16K.
+**Done when:** a model sliced by Copal prints correctly on a real printer.
 
 ---
 
 ## 0.2 — Supports, hollowing, drain holes (released)
 
-Supports moved ahead of orientation: the owner needs them to print a complex figure part.
+Supports moved ahead of orientation: they are what makes a complex figure part printable.
 
 - [x] Auto supports: light / medium / heavy presets, settings from the Supports tab
 - [x] Modes: Auto (islands + overhangs) and Islands only
@@ -96,7 +96,7 @@ Supports moved ahead of orientation: the owner needs them to print a complex fig
 
 ## 0.3 — One-click prepare, orientation, smarter supports, hotkeys, printer templates (released)
 
-Asked for by the owner after using 0.2: supports like the big slicers place them, fewer bugs when
+Asked for after using 0.2: supports like the big slicers place them, fewer bugs when
 moving models, buttons in better places, templates for printers, keys for everything. Then, to
 print a bulky hollow part: the best angle, supports that hold each other, holes that work, and a
 panel where the first button you look for is the right one.
@@ -150,7 +150,7 @@ panel where the first button you look for is the right one.
 - [ ] English + Russian UI (`fluent`)
 - [ ] Guide: running Lite from a TTY with `cage`
 
-**Done when:** auto supports print the research model set on the main printer without failures,
+**Done when:** auto supports print the research model set on a real printer without failures,
 and match or beat the recorded Lychee results.
 
 ---
@@ -207,8 +207,8 @@ and match or beat the recorded Lychee results.
 
 - [ ] Tier 2 file formats from `docs/FORMATS.md`, writers and readers
 - [ ] Encrypted `.ctb` versions
-- [ ] 30+ printer files from manufacturer specs in `contrib/presets/`
-- [ ] 50+ resin starting points from manufacturer exposure charts in `contrib/presets/`
+- [ ] 30+ printer files from manufacturer specs
+- [ ] 50+ resin starting points from manufacturer exposure charts
 - [ ] Preset browser with search and filters
 - [ ] Community flow: printer test reports and resin calibration results → presets marked "verified"
 

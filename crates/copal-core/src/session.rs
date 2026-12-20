@@ -24,7 +24,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(doc: Document) -> Self {
+    /// A new, unsaved project. It starts with the support level chosen in the app settings.
+    pub fn new(mut doc: Document) -> Self {
+        doc.settings.supports.level =
+            crate::settings::Settings::load_or_default().default_support_level;
+        Self::with_doc(doc)
+    }
+
+    fn with_doc(doc: Document) -> Self {
         Self {
             doc,
             ..Default::default()
@@ -34,9 +41,8 @@ impl Session {
     pub fn open(path: &Path) -> Result<Self, ProjectError> {
         let doc = project::load(path)?;
         Ok(Self {
-            doc,
             path: Some(path.to_path_buf()),
-            ..Default::default()
+            ..Self::with_doc(doc)
         })
     }
 

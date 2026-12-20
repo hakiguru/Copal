@@ -6,14 +6,14 @@ body:
     id: resin
     attributes:
       label: Resin (brand, name, color)
-      placeholder: Anycubic ABS-Like Resin Pro 2, Grey
+      placeholder: Acme Tough Grey
     validations:
       required: true
   - type: input
     id: printer
     attributes:
       label: Printer
-      placeholder: Elegoo Saturn 4 Ultra 16K
+      placeholder: Acme Printer 1
     validations:
       required: true
   - type: input

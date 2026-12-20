@@ -61,7 +61,6 @@ crates/copal-ui-common/
 apps/copal/
 apps/copal-lite/
 apps/copal-cli/
-contrib/presets/  (ready-made printers and resins, not part of the app)
 packaging/  (deb, rpm, AUR, AppImage, Flatpak, Windows)
 tests/samples/  (models and golden output files)
 ```
@@ -88,11 +87,11 @@ pub trait Command {
 
 ```sh
 # One shot (printer and resin are files you added yourself)
-copal-cli slice model.stl --printer my/saturn-4-ultra-16k \
-  --resin my/grey-30um --orient auto -o model.goo
+copal-cli slice model.stl --printer my/printer-1 \
+  --resin my/tough-grey --orient auto -o model.goo
 
 # Step by step with a project file
-copal-cli new part.copal --printer my/saturn-4-ultra-16k
+copal-cli new part.copal --printer my/printer-1
 copal-cli add part.copal model.stl
 copal-cli run part.copal supports.auto density=heavy
 copal-cli export part.copal -o part.goo

@@ -6,7 +6,7 @@ body:
     id: printer
     attributes:
       label: Printer (brand and model)
-      placeholder: Elegoo Saturn 4 Ultra 16K
+      placeholder: Acme Printer 1
     validations:
       required: true
   - type: input

@@ -10,7 +10,7 @@ use copal_core::prepare::{
     AutoPrepare, AutoSupports, Hollow, HollowResult, Orient, OrientResult, PrepareOptions,
     PreparedObject,
 };
-use copal_core::supports::{Goal, Island, Mode, SupportSet};
+use copal_core::supports::{Goal, Island, Mode, SupportLevel, SupportSet};
 use copal_core::{Batch, Command, Document, ObjectId};
 use copal_mesh::Mesh;
 use egui::{DragValue, RichText, Ui};
@@ -32,6 +32,8 @@ pub enum PrepTool {
     Select,
     /// Click on the model to add a support there.
     AddSupport,
+    /// Click a support to remove it with everything that ties it to its neighbours.
+    Erase,
     /// Click on the model to add a drain hole there.
     AddHole,
 }
@@ -85,6 +87,25 @@ pub(crate) struct PrepState {
     /// (what it was made for, the line to show, all is well).
     pub(crate) hole_status: Option<(HoleKey, String, bool)>,
 }
+
+/// The three levels of automatic supports, with what they are for.
+pub(crate) const LEVELS: [(&str, &str); 3] = [
+    (
+        "Light",
+        "Islands, the start of the print and obvious overhangs, plus a wide grid on \
+                 faces that look down steeply. The fewest marks.",
+    ),
+    (
+        "Medium",
+        "Also the places that may break: thin parts that lean out or look down, and \
+                 faces that lean out further.",
+    ),
+    (
+        "Heavy",
+        "Everywhere a layer might fail to print: every face that looks down, however \
+                 steep, and thin parts of any size.",
+    ),
+];
 
 /// The kinds of base under the supports, with what they are for.
 pub(crate) const BASES: [(&str, &str); 3] = [
@@ -581,7 +602,7 @@ impl Workspace {
                 .and_then(|x| x.prep.supports.as_ref())
                 .is_some_and(|set| set.get(*s).is_some())
         });
-        if check_after {
+        if check_after && self.settings.check_islands_after_supports {
             self.check_islands();
         }
     }
@@ -620,6 +641,79 @@ impl Workspace {
         }
         for id in ids {
             self.run(&format!("holes.auto id={id}"));
+        }
+    }
+
+    /// Sets the support level of the project. Models that already have supports get new ones.
+    pub fn set_support_level(&mut self, level: SupportLevel) {
+        self.run(&format!("supports.set level={}", level.name()));
+        let ids: Vec<ObjectId> = self
+            .prep_targets(self.selected.is_none())
+            .into_iter()
+            .filter(|id| {
+                self.doc()
+                    .object(*id)
+                    .is_some_and(|o| o.prep.has_supports())
+            })
+            .collect();
+        if !ids.is_empty() && self.prep.job.is_none() {
+            let all = self.selected.is_none();
+            let doc = self.doc().clone();
+            let mode = self.prep.mode;
+            self.prep.islands = None;
+            self.start_job("Adding supports", move || {
+                JobResult::Supports(
+                    ids.into_iter()
+                        .map(|id| {
+                            let r = copal_core::prepare::auto_supports(&doc, id, mode)
+                                .map_err(|e| e.to_string());
+                            (id, mode, r)
+                        })
+                        .collect(),
+                )
+            });
+            let _ = all;
+        }
+    }
+
+    /// Adds to the selection every support tied to a selected one: by a brace, or by standing
+    /// on the same trunk.
+    pub fn select_linked_supports(&mut self) {
+        use copal_core::supports::Foot;
+        let mut add: Vec<(ObjectId, u32)> = Vec::new();
+        for (oid, sid) in self.prep.selection.clone() {
+            let Some(set) = self.doc().object(oid).and_then(|o| o.prep.supports.clone()) else {
+                continue;
+            };
+            let place = |id: u32| {
+                set.get(id).map(|s| {
+                    let c = s.column_top().truncate();
+                    ((c.x * 20.0).round() as i32, (c.y * 20.0).round() as i32)
+                })
+            };
+            let mut seen = std::collections::HashSet::from([sid]);
+            let mut stack = vec![sid];
+            while let Some(id) = stack.pop() {
+                let mine = place(id);
+                let mut next: Vec<u32> = set.braces.iter().flat_map(|b| [b.a, b.b]).collect();
+                for s in set.plate_feet() {
+                    if mine.is_some() && place(s.id) == mine {
+                        next.push(s.id);
+                    }
+                }
+                for o in next {
+                    if seen.insert(o) {
+                        stack.push(o);
+                        add.push((oid, o));
+                    }
+                }
+            }
+            let _ = Foot::Plate;
+        }
+        for k in add {
+            if !self.prep.selection.contains(&k) {
+                self.prep.selection.push(k);
+            }
         }
     }
 
@@ -921,8 +1015,16 @@ impl Workspace {
             );
         }
 
-        // ---- 4. Supports: preset and mode, the big button, then the tools for single supports.
+        // ---- 4. Supports: level, base and mode, the big button, then the tools for single supports.
         widgets::section(ui, look, "4 · Supports");
+        let level = SupportLevel::ALL
+            .iter()
+            .position(|l| *l == self.doc().settings.supports.level);
+        if let Some(i) = widgets::choice_row(ui, look, &LEVELS, level)
+            && SupportLevel::ALL[i] != self.doc().settings.supports.level
+        {
+            self.set_support_level(SupportLevel::ALL[i]);
+        }
         ui.label(
             RichText::new("Base on the plate")
                 .small()
@@ -1006,7 +1108,14 @@ impl Workspace {
                     PrepTool::AddSupport,
                     "Add",
                     "A. Click on the model to add a support there. It joins the supports \
-                     around it: a branch of the nearest one, or its own body tied with braces.",
+                     around it: a branch of the nearest one, or its own body tied to its \
+                     neighbours with braces and bars.",
+                ),
+                (
+                    PrepTool::Erase,
+                    "Erase",
+                    "E. Click a support to remove it. Everything that ties it to its \
+                     neighbours goes with it; what is left is tied together again.",
                 ),
             ] {
                 if tab_button(ui, look, self.prep.tool == tool, name, false)
@@ -1063,6 +1172,11 @@ impl Workspace {
                 &[
                     ("Apply size", "Give the selected supports this size", true),
                     ("Delete", "Delete the selected supports (Delete)", true),
+                    (
+                        "Linked",
+                        "Also select everything tied to the selected supports",
+                        true,
+                    ),
                     ("Deselect", "Esc", true),
                 ],
             ) {
@@ -1080,6 +1194,7 @@ impl Workspace {
                     }
                 }
                 Some(1) => self.delete_selected_supports(),
+                Some(2) => self.select_linked_supports(),
                 Some(_) => self.prep.selection.clear(),
                 None => {}
             }

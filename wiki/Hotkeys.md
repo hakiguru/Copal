@@ -27,7 +27,7 @@ the default keys.
 | `Ctrl+I` | Import models |
 | `Ctrl+E` | Slice & export |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | Undo / Redo |
-| `Ctrl+,` | Preferences |
+| `Ctrl+,` | Settings |
 | `Ctrl+Shift+P` | Print history |
 | `F1` | The list of shortcuts, where you can change them |
 
@@ -37,7 +37,7 @@ the default keys.
 | `1` / `2` / `3` | Layout / Prepare / Export |
 | `Alt+1` / `Alt+2` / `Alt+3` | Show or hide tools / settings / console |
 | `` ` `` | Type in the console |
-| `Esc` | Cancel a running export, leave the Select / Add tool, or deselect |
+| `Esc` | Cancel a running export, leave the Select / Add / Erase tool, or deselect |
 
 ## 3D view
 | Key | Action |
@@ -76,7 +76,7 @@ The snap steps are in the **Layout** tab: 1 mm, 15° and 10 % by default.
 | Key | Action |
 |---|---|
 | `Ctrl+P` | Prepare for printing: orientation, hollow, drain holes, supports |
-| `V` / `B` / `A` / `H` | View / Select supports / Add support / Add hole |
+| `V` / `B` / `A` / `E` / `H` | View / Select supports / Add support / Erase support / Add hole |
 | `Shift`+click (Select tool) | Add a support to the selection |
 | `Delete` | Delete the selected supports |
 | `Ctrl+U` / `Ctrl+Shift+U` | Auto supports / Remove supports |

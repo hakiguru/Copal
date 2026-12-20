@@ -18,7 +18,7 @@ temperature. A preset is only a starting point. The calibration wizard finds set
 4. **Pick the best chip.** The wizard shows what to look at: fine pins, holes, small text, edges.
 5. **XY test** (optional, 0.8). Print a gauge, measure it, enter the numbers.
 6. **Save.** You get a personal preset, for example
-   `ABS-Like Pro 2 · Grey · batch 2410 · 22 °C`.
+   `Acme Tough Grey · batch 2501 · 22 °C`.
 
 ## Tips
 - Re-test when you open a new bottle or the room gets much colder or warmer.

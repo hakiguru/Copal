@@ -101,12 +101,12 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("save", "save [file.copal]  save the project"),
     (
         "settings",
-        "settings [print|supports|hollow|layout]  show project settings; `settings theme=art mode=light gizmo=1.2` changes the app",
+        "settings [print|supports|hollow|layout]  show project settings; `settings theme=art mode=light gizmo=1.2` changes the app (the apps: `settings window`)",
     ),
     ("steps", "steps  what undo would revert, newest last"),
     (
         "supports",
-        "supports [auto|islands|clear] [id|all]  add or remove supports; no action lists them",
+        "supports [auto|islands|clear] [id|all]  add or remove supports (`supports.set level=light|medium|heavy`); no action lists them",
     ),
     ("undo", "undo  revert the last step"),
     (
@@ -749,13 +749,18 @@ impl Shell {
         }
         for (key, values) in copal_core::Settings::KEYS {
             out.info(format!(
-                "{key:<6} = {:<8} ({values})",
+                "{key:<14} = {:<8} ({values})",
                 s.get(key).unwrap_or_default()
             ));
         }
     }
 
     fn settings(&self, out: &mut Out, args: &[String]) {
+        if args.first().is_some_and(|a| a == "window") {
+            return out.info(
+                "the settings window is in the apps (Ctrl+,); here `settings` shows every setting and `settings key=value` changes one",
+            );
+        }
         if args.iter().any(|a| a.contains('=')) || args.first().is_some_and(|a| a == "app") {
             return Self::app_settings(out, args);
         }
@@ -1055,7 +1060,7 @@ impl Shell {
                 .map(|p| p.trim().parse::<f32>().map_err(|_| format!("{key}={raw}")))
                 .collect::<Result<_, _>>()?;
             if parts.len() != 2 {
-                return Err(format!("{key} needs two numbers, like 15120,6230"));
+                return Err(format!("{key} needs two numbers, like 11520,5120"));
             }
             Ok([parts[0], parts[1]])
         };
@@ -1094,7 +1099,7 @@ impl Shell {
         // What a .goo printer needs besides the format name; other formats get nothing.
         let goo = text("format").eq_ignore_ascii_case("goo");
         // The name is the model, or the brand and the model. The brand is not repeated in
-        // the model, so the printer reads "Elegoo Saturn 4", not "Elegoo Elegoo Saturn 4".
+        // the model, so the printer reads "Acme Printer 1", not "Acme Acme Printer 1".
         let name = name.trim();
         let brand = text("brand");
         let model = name
@@ -1454,7 +1459,7 @@ impl Shell {
                     Section::ALL
                         .iter()
                         .map(|s| s.name().to_string())
-                        .chain(["app", "theme=", "mode=", "gizmo="].map(String::from))
+                        .chain(["app", "window", "theme=", "mode=", "gizmo="].map(String::from))
                         .collect()
                 } else if head == "supports" {
                     ["auto", "islands", "clear", "list", "all"]

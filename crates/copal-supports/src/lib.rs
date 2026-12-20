@@ -13,10 +13,10 @@ pub mod model;
 pub mod orient;
 
 pub use copal_mesh::Mesh;
-pub use copal_presets::BaseKind;
+pub use copal_presets::{BaseKind, SupportLevel};
 pub use generate::{
     Contact, Mode, Overhangs, Reason, Target, add_manual, add_manual_for, find_overhangs, generate,
-    generate_for, spacing_for,
+    generate_for, relink, spacing_for,
 };
 pub use geometry::{SupportMesh, build_mesh};
 pub use islands::{Island, find_islands, find_islands_in};

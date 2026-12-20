@@ -3,6 +3,20 @@
 All notable changes to Copal. Newest first.
 Each version here is also published as a GitHub Release.
 
+## 0.5.0
+
+Supports come in three levels and can be edited by hand, Preferences are now Settings with many more settings, and one command removes the program.
+
+- Three levels of automatic supports. Light: islands, the start of the print, obvious overhangs and a wide grid on faces that look down steeply. Medium (the default): also thin parts that lean out or look down, and faces that lean out further. Heavy: every face that looks down, however steep, and thin parts of any size. A calibration cube on its corner gets 34, 52 and 73 supports instead of 10
+- New click tool Erase (E): click a support and it goes with everything that ties it to its neighbours. What is left is tied together again
+- A support added by hand is always tied to its neighbours: cross braces, or a bar where the supports are too short for braces
+- "Linked" selects everything tied to the selected supports, so a whole structure can be deleted at once
+- Seen from below, the plate hides models and supports: only the outline of the base of the supports is drawn
+- Preferences are now Settings, with many more settings that work: interface size, grid, build volume, overhang colors, turn speed, inverted turn and zoom, support level of a new project, island check, autosave, last folder, overwrite question, history size, slicing threads, console lines
+- `copal` starts the installed edition from a terminal, also in the lite package
+- `sudo apt remove copal` (or dnf, pacman) removes the program with its settings, autosave and print history. Printers, resins and other presets stay
+- The project no longer names any particular printer or resin
+
 ## 0.4.2
 
 Orientation looks at the supports first, supports go only where they are needed, and nothing comes with the program: no printers, no resins, no support presets.
@@ -13,7 +27,7 @@ Orientation looks at the supports first, supports go only where they are needed,
 - The pads under the supports are joined by bars on the plate, like a net. Pads are the default base now; Raft and None stay
 - Add a printer by typing its numbers: Settings → Print → My printer → "Add a printer by its numbers". The same works in the console with `presets add printer`
 - The folders for your printers and resins are created when Copal starts, and the console prints where they are
-- The owner's Saturn 4 Ultra 16K and Anycubic ABS-Like Pro 2 Grey moved out of the program into `contrib/presets/`
+- Nothing is built in any more: printers and resins are added as files in the config folder
 - Fixed: one-pixel specks on the walls of engraved pockets no longer count as islands
 - Fixed: a print file no longer ends with a blank layer
 
@@ -121,7 +135,7 @@ Copal slices! This is the first version that turns models into a printer file.
 - Fast multithreaded slicer: overlapping and hollow models slice correctly, a 16K screen is no problem
 - Import STL, OBJ and 3MF models: with the Import button, Ctrl+I, by dropping files on the window, or with `copal-cli import`
 - New 3D view drawn on the graphics card, with a real perspective camera: orbit, pan, zoom to the cursor, Iso / Top / Front / Side views
-- Move, rotate and scale handles (gizmos) in the 3D view. Make them bigger or smaller with the − / + buttons or in Preferences
+- Move, rotate and scale handles (gizmos) in the 3D view. Make them bigger or smaller with the − / + buttons or in Settings
 - Drag a model with the mouse to move it over the plate: it follows the cursor and keeps its height from any camera angle
 - Hold Ctrl to snap moves, rotations and scaling to steps you choose
 - G / R / S switch between move, rotate and scale, like in Blender
@@ -141,7 +155,7 @@ Copal slices! This is the first version that turns models into a printer file.
 - The Art theme now has a light version too
 - Built-in file browser for opening, saving, importing and exporting (works without a desktop too)
 - Status bar shows printer, resin, layer height, exposure, layer count and print time
-- New printers: Elegoo Saturn 4 Ultra 12K and Elegoo Mars 5 Ultra (experimental)
+- New printers: two Elegoo models (experimental)
 - Choosing a resin applies its settings for your printer
 - copal-cli: `import`, `export`, `shell` (interactive), `history`, `presets`, `printers`, `resins`, `inspect` (check any .goo file and save a layer as PNG)
 - New document commands: `object.import`, `object.duplicate`, `object.mirror`, `object.arrange`, `object.remove_all`, `print.set`, `supports.set`, `hollow.set`, `layout.set`
@@ -155,7 +169,7 @@ Copal slices! This is the first version that turns models into a printer file.
 - Start menu / app menu shortcuts for Copal and Copal Lite, and .copal files open in Copal
 - The crystal icon is built into the Windows .exe files
 - The console looks more like a terminal: the input line follows the last output, the prompt and the text line up, and a click anywhere in the console focuses it
-- First presets: Elegoo Saturn 4 Ultra 16K and Anycubic ABS-Like Pro 2 Grey with tested settings
+- First printer and resin presets with exposure and motion settings
 - Notes from studying Lychee Slicer: supports, hollowing, orientation and the .goo files it writes
 
 ## 0.0.1

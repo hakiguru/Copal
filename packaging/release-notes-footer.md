@@ -16,3 +16,7 @@
 
 Files with **lite** in the name contain only Copal Lite and copal-cli — for old laptops with
 integrated graphics. Full packages already include Copal Lite.
+
+After installing, `copal` starts the program from a terminal. Remove it with your package
+manager (`sudo apt remove copal`): settings, autosave and print history go with it, your
+printers and resins stay.

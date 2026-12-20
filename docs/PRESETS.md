@@ -1,9 +1,8 @@
 # Printer and resin presets
 
 Presets are plain TOML files. Copal ships none: every printer, resin and settings preset is a
-file in your config folder, and updates never touch it. Ready-made files that are worth having
-but are not part of Copal live in `contrib/presets/` and are added by hand: **Settings → Print →
-My printer → Import file…**, or drop the file on the window.
+file in your config folder, and updates never touch it. A file someone shared is added by hand:
+**Settings → Print → My printer → Import file…**, or drop the file on the window.
 
 ## Where the data comes from
 
@@ -70,42 +69,27 @@ Printer templates and resin templates each have their own folder: `printers/` ne
 - `ensure_folder` writes a `README.txt` with the format (`copal-presets/src/printer-readme.txt`).
 - Export still needs a format Copal can write (`.goo` today).
 
-Planned (calibration wizard) — batch, bottle date and temperature notes:
-
-```toml
-id = "my/abs-like-pro-2-grey-2410"
-based_on = "my/abs-like-pro-2-grey"
-batch = "2410"
-opened = 2026-10-01
-room_temp_c = 22
-
-[[profiles]]
-printer = "my/saturn-4-ultra-16k"
-layer_height_mm = 0.05
-bottom_exposure_s = 20.0
-exposure_s = 1.5
-calibrated = 2026-10-21      # date of the exposure test
-```
+Planned (calibration wizard): batch, bottle date and temperature notes in the resin file.
 
 ## Printer file
 
-`contrib/presets/printers/elegoo-saturn-4-ultra-16k.toml`
+`~/.config/copal/presets/printers/printer-1.toml`
 
 ```toml
-id = "elegoo/saturn-4-ultra-16k"
-brand = "Elegoo"
-model = "Saturn 4 Ultra 16K"
+id = "my/printer-1"
+brand = "Acme"
+model = "Printer 1"
 status = "experimental"          # becomes "stable" after the first print sliced by Copal
 
 [screen]
-resolution = [15120, 6230]       # pixels, X × Y
-size_mm = [211.68, 118.37]       # display area
+resolution = [11520, 5120]       # pixels, X × Y
+size_mm = [218.88, 122.88]       # display area
 mirror_x = false
 mirror_y = true                  # slicers write the image mirrored in Y for this printer
 greyscale_bits = 8
 
 [build]
-height_mm = 220.0
+height_mm = 200.0
 
 [file]
 format = "goo"
@@ -117,31 +101,31 @@ anti_aliasing_levels = 8
 supports_tsmc = true             # two-stage lift and retract
 
 [sources]
-values = "Read from the header of .goo files the owner printed successfully (2026-09 / 2026-10)"
+values = "Manufacturer spec page (2026-10)"
 spec = "https://github.com/elegooofficial/GOO (Goo Format Spec V1.2)"
 ```
 
 ## Resin file
 
-`contrib/presets/resins/anycubic-abs-like-pro-2-grey.toml`
+`~/.config/copal/presets/resins/tough-grey.toml`
 
 ```toml
-id = "anycubic/abs-like-pro-2-grey"
-brand = "Anycubic"
-name = "ABS-Like Resin Pro 2"
+id = "my/tough-grey"
+brand = "Acme"
+name = "Tough Grey"
 color = "Grey"
-type = "abs-like"            # standard | abs-like | water-washable | plant-based | tough |
+type = "tough"               # standard | abs-like | water-washable | plant-based | tough |
                              # flexible | castable | dental | high-temp | 8k-detail
 
 # Exposure settings per printer. Everything except `printer` has a default.
 [[profiles]]
-printer = "elegoo/saturn-4-ultra-16k"
-layer_height_mm = 0.03
-exposure_s = 1.4
+printer = "my/printer-1"
+layer_height_mm = 0.05
+exposure_s = 2.5
 bottom_layers = 5
-bottom_exposure_s = 29.0
+bottom_exposure_s = 30.0
 transition_layers = 5
-source = "tested by @hakiguru, 2026-09 (values read from their own sliced files)"
+source = "tested by @user, 2026-10 (values read from their own sliced files)"
 ```
 
 ## Rules
@@ -149,4 +133,4 @@ source = "tested by @hakiguru, 2026-09 (values read from their own sliced files)
 - IDs are `brand/model` in lowercase kebab-case and never change once a file is shared.
 - A missing exposure profile for a printer → Copal suggests running an exposure test.
 - Every value needs a source: a link or a test print.
-- CI validates every file in `contrib/presets/` (schema, ranges, source present).
+- Shared files are validated before they are published (schema, ranges, source present).

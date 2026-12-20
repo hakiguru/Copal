@@ -168,7 +168,7 @@ fn import_export_history_and_inspect() {
     std::fs::write(
         resins.join("test.toml"),
         "id = \"my/test\"\nbrand = \"My\"\nname = \"Test\"\n[[profiles]]\n\
-         printer = \"my/test-printer\"\nlayer_height_mm = 0.03\n",
+         printer = \"my/test-printer\"\nlayer_height_mm = 0.05\n",
     )
     .unwrap();
 
@@ -201,14 +201,14 @@ fn import_export_history_and_inspect() {
         (info["settings"]["print"]["layer_height_mm"]
             .as_f64()
             .unwrap()
-            - 0.03)
+            - 0.05)
             .abs()
             < 1e-6
     );
 
     let goo = d.join("job.goo");
     let out = ok_env(d, &["export", p, "-o", goo.to_str().unwrap()]);
-    assert!(out.contains("67 layers"), "{out}");
+    assert!(out.contains("40 layers"), "{out}");
     let listed = ok_env(d, &["history"]);
     assert!(listed.contains("job.goo"), "{listed}");
     let list: serde_json::Value = serde_json::from_str(&ok_env(d, &["--json", "history"])).unwrap();
@@ -233,7 +233,7 @@ fn import_export_history_and_inspect() {
             png.to_str().unwrap(),
         ],
     );
-    assert!(shown.contains("All 67 layers decode correctly"), "{shown}");
+    assert!(shown.contains("All 40 layers decode correctly"), "{shown}");
     assert!(png.exists());
 }
 
@@ -365,15 +365,15 @@ fn printer_and_resin_templates_have_their_own_folders() {
             "save",
             a.to_str().unwrap(),
             "printer",
-            "Garage Saturn",
+            "Garage Printer",
         ],
     );
     let printers = ok_env(d, &["printers"]);
     assert!(
-        printers.contains("my/garage-saturn") && printers.contains("(yours)"),
+        printers.contains("my/garage-printer") && printers.contains("(yours)"),
         "{printers}"
     );
-    let file = d.join("config/presets/printers/garage-saturn.toml");
+    let file = d.join("config/presets/printers/garage-printer.toml");
     assert!(file.exists());
     // A template written by hand, imported from somewhere else.
     let shared = d.join("Shop Printer.toml");
@@ -411,9 +411,9 @@ fn printer_and_resin_templates_have_their_own_folders() {
         serde_json::from_str(&ok_env(d, &["--json", "info", a.to_str().unwrap()])).unwrap();
     assert_eq!(info["printer"], "my/shop-printer");
     assert!(ok_env(d, &["resins", "--printer", "my/shop-printer"]).contains("my/shop-resin"));
-    ok_env(d, &["presets", "delete", "printer", "garage-saturn"]);
+    ok_env(d, &["presets", "delete", "printer", "garage-printer"]);
     assert!(!file.exists());
-    assert!(!ok_env(d, &["printers"]).contains("my/garage-saturn"));
+    assert!(!ok_env(d, &["printers"]).contains("my/garage-printer"));
 }
 
 #[test]
@@ -426,43 +426,38 @@ fn a_printer_can_be_added_by_its_numbers() {
             "presets",
             "add",
             "printer",
-            "Saturn 4 Ultra 16K",
-            "brand=Elegoo",
-            "resolution=15120,6230",
-            "size=211.68,118.37",
-            "height=220",
+            "Printer 1",
+            "brand=Acme",
+            "resolution=11520,5120",
+            "size=218.88,122.88",
+            "height=200",
             "format=goo",
             "mirror_y=true",
             "tsmc=true",
         ],
     );
-    assert!(out.contains("my/saturn-4-ultra-16k"), "{out}");
-    let file = d.join("config/presets/printers/saturn-4-ultra-16k.toml");
+    assert!(out.contains("my/printer-1"), "{out}");
+    let file = d.join("config/presets/printers/printer-1.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
-        text.contains("15120") && text.contains("6230") && text.contains("mirror_y = true"),
+        text.contains("11520") && text.contains("5120") && text.contains("mirror_y = true"),
         "{text}"
     );
     // The brand is not repeated in the model.
     assert!(
-        text.contains("brand = \"Elegoo\"") && text.contains("model = \"Saturn 4 Ultra 16K\""),
+        text.contains("brand = \"Acme\"") && text.contains("model = \"Printer 1\""),
         "{text}"
     );
-    assert!(ok_env(d, &["printers"]).contains("my/saturn-4-ultra-16k"));
+    assert!(ok_env(d, &["printers"]).contains("my/printer-1"));
     // A project can use it, with its own plate.
     let p = d.join("p.copal");
     ok_env(
         d,
-        &[
-            "new",
-            p.to_str().unwrap(),
-            "--printer",
-            "my/saturn-4-ultra-16k",
-        ],
+        &["new", p.to_str().unwrap(), "--printer", "my/printer-1"],
     );
     let info: serde_json::Value =
         serde_json::from_str(&ok_env(d, &["--json", "info", p.to_str().unwrap()])).unwrap();
-    assert_eq!(info["printer"], "my/saturn-4-ultra-16k");
+    assert_eq!(info["printer"], "my/printer-1");
     // Bad numbers are refused and nothing is written.
     let bad = cli_env(
         d,

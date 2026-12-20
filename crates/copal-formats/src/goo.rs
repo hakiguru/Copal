@@ -746,12 +746,12 @@ mod tests {
     #[test]
     fn header_is_the_right_size_and_round_trips() {
         let mut h = Header {
-            printer_name: "Elegoo Saturn 4 Ultra 16K".into(),
+            printer_name: "Acme Printer 1".into(),
             layer_count: 0,
-            resolution: [15120, 6230],
+            resolution: [11520, 5120],
             mirror_y: true,
-            size_mm: [211.68, 118.37, 220.0],
-            bottom_lift: [(3.0, 35.0), (2.0, 120.0)],
+            size_mm: [218.88, 122.88, 200.0],
+            bottom_lift: [(5.0, 60.0), (3.0, 150.0)],
             price_unit: "USD".into(),
             transition_layers: 5,
             ..Header::default()

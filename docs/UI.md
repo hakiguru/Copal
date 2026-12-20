@@ -7,7 +7,7 @@ All icons, art and wording are our own.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│ ◆ COPAL  [1 LAYOUT] 2 PREPARE 3 EXPORT │ Printer ▾ │ Resin ▾ │ Open Save History Preferences │
+│ ◆ COPAL  [1 LAYOUT] 2 PREPARE 3 EXPORT │ Printer ▾ │ Resin ▾ │ Open Save History Settings     │
 ├──────────┬──────────────────────────────────────────────┬────────────────────────┤
 │ tools of │ Iso Top Front Side  Overhangs  Handles − +   │ Object Resin Print     │
 │ the step │                                              │ Layout Supports Hollow │ ← wraps
@@ -69,8 +69,8 @@ All icons, art and wording are our own.
 - **Gizmos:** move arrows plus a square for moving on the plate, rotate rings, scale handles on the
   model's own axes plus a centre square for even scaling. Scaling keeps the middle of the model
   (the gizmo centre) in place. Ctrl snaps to the steps in the Layout tab.
-  The − / + buttons over the view (and Preferences) change the handle size.
-- **Windows:** file browser (works without a desktop), print history, preferences, keyboard
+  The − / + buttons over the view (and Settings) change the handle size.
+- **Windows:** file browser (works without a desktop), print history, settings, keyboard
   shortcuts (F1).
 
 ## Copal Lite — layout
@@ -114,7 +114,7 @@ copal-cli. Switch in the Settings window (Ctrl+,), with `settings theme=… mode
   `presets …`, `history …`, `supports`, `islands`, `overhangs`, `hollow`, `unhollow`, `holes`,
   `arrange`, `drop`, `center`, plus every document command.
 - App-only commands change what is on the screen, so the console reaches everything the mouse
-  does: `step`, `select`, `view`, `tool`, `panel`, `hotkeys`, `preferences`, `clear`
+  does: `step`, `select`, `view`, `tool`, `panel`, `hotkeys`, `settings window`, `clear`
   (`workspace::APP_HELP`). `settings theme=art` is handled by the shell and the app reloads its look.
 
 ## Hotkeys
@@ -161,7 +161,7 @@ the console has the focus; Ctrl keys and F-keys still work.
 | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Open / Save / Save as |
 | `Ctrl+I` | Import models |
 | `Ctrl+E` | Slice & export |
-| `Ctrl+,` | Preferences |
+| `Ctrl+,` | Settings |
 | Left drag | Orbit (empty space) or move a model over the plate |
 | Right / middle drag, Shift+drag | Pan |
 | Wheel | Zoom to the cursor |

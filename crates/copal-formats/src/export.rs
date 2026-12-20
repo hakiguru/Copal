@@ -78,6 +78,44 @@ impl SceneTriangles {
 }
 
 /// Every triangle of every object, in plate coordinates.
+/// Seen from below the plate: the plate itself and the outline of the base of the supports,
+/// as flat triangles at z = 0. The plate hides everything that stands on it.
+pub fn plate_from_below(doc: &Document, line_mm: f32) -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+    let v = doc.build_volume();
+    let (w, d) = (v.x / 2.0, v.y / 2.0);
+    let plate = vec![
+        [
+            Vec3::new(-w, -d, 0.0),
+            Vec3::new(w, -d, 0.0),
+            Vec3::new(w, d, 0.0),
+        ],
+        [
+            Vec3::new(-w, -d, 0.0),
+            Vec3::new(w, d, 0.0),
+            Vec3::new(-w, d, 0.0),
+        ],
+    ];
+    let mut lines = Vec::new();
+    for o in doc.objects() {
+        let Some(set) = &o.prep.supports else {
+            continue;
+        };
+        let shift = o.transform.translation.truncate();
+        for [a, b] in set.base_outline() {
+            let (a, b) = (a + shift, b + shift);
+            let dir = (b - a).normalize_or_zero();
+            if dir == glam::Vec2::ZERO {
+                continue;
+            }
+            let side = dir.perp() * (line_mm / 2.0);
+            let (p, q, r, t) = (a - side, b - side, b + side, a + side);
+            lines.push([p.extend(0.0), q.extend(0.0), r.extend(0.0)]);
+            lines.push([p.extend(0.0), r.extend(0.0), t.extend(0.0)]);
+        }
+    }
+    (plate, lines)
+}
+
 pub fn scene_triangles(doc: &Document) -> SceneTriangles {
     let mut out = SceneTriangles::default();
     for o in doc.objects() {
@@ -332,7 +370,7 @@ fn layer_def(s: &PrintSettings, i: u32) -> LayerDef {
     }
 }
 
-/// Name of the settings in the file header (32 bytes at most), e.g. `Anycubic ABS-Like Pro 2 30u`.
+/// Name of the settings in the file header (32 bytes at most), e.g. `Acme Tough Grey 50u`.
 pub fn profile_name(doc: &Document) -> String {
     let microns = (doc.settings.print.exposure.layer_height_mm * 1000.0).round() as u32;
     let lib = library();
@@ -599,8 +637,8 @@ mod tests {
         let mut s = Session::new(Document::new("cube test"));
         s.run_script(
             "project.set_printer printer=my/test-printer\n\
-             print.set layer_height_mm=0.05 anti_aliasing=1 exposure_s=1.4 \
-             bottom_exposure_s=29 bottom_lift_mm=3,0 bottom_lift_speed=35,35\n\
+             print.set layer_height_mm=0.05 anti_aliasing=1 exposure_s=2.5 \
+             bottom_exposure_s=30 bottom_lift_mm=5,3 bottom_lift_speed=60,150\n\
              object.add_cube size=2",
         )
         .unwrap();
@@ -632,13 +670,13 @@ mod tests {
         assert!((f.header.volume_mm3 - 8.0).abs() < 0.5);
         let (def, img) = f.layer(10).unwrap();
         assert!((def.z_mm - 0.55).abs() < 1e-5);
-        assert_eq!(def.exposure_s, 1.4);
+        assert_eq!(def.exposure_s, 2.5);
         // The test screen has 20 µm pixels, so a 2 mm cube is 100 × 100 pixels.
         let lit = img.iter().filter(|p| **p == 255).count();
         assert!((lit as f32 - 100.0 * 100.0).abs() < 400.0, "{lit}");
         let (def0, _) = f.layer(0).unwrap();
-        assert_eq!(def0.exposure_s, 29.0);
-        assert_eq!(def0.lift[0], (3.0, 35.0));
+        assert_eq!(def0.exposure_s, 30.0);
+        assert_eq!(def0.lift[0], (5.0, 60.0));
     }
 
     #[test]

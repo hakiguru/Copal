@@ -12,6 +12,8 @@
 #
 # The full package contains Copal, Copal Lite and copal-cli. The lite package contains only
 # Copal Lite and copal-cli, for small systems. They conflict, install one of them.
+# Both give the command `copal` (the lite package links it to copal-lite). Removing a package
+# removes what Copal wrote for the user, except the presets (see user-data-cleanup.sh).
 set -euo pipefail
 
 VERSION=$1
@@ -38,6 +40,9 @@ stage() {
         install -Dm755 "$BIN/copal" "$prefix/bin/copal"
         sed "s/^Name=.*/& $VERSION/" "$HERE/$ID.desktop" \
             | install -Dm644 /dev/stdin "$prefix/share/applications/$ID.desktop"
+    else
+        # `copal` starts the edition that is installed.
+        ln -s copal-lite "$prefix/bin/copal"
     fi
     # The project icon and file type are shared by both editions.
     install -Dm644 "$ROOT/assets/logo-256.png" "$prefix/share/icons/hicolor/256x256/apps/$ID.png"
@@ -73,6 +78,19 @@ Description: $SUMMARY
  supports, slice it and export a file your printer understands.
  No ads, no paywalls, no accounts.
 EOF
+    cat > "$root/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+case "$1" in
+    remove|purge)
+EOF
+    cat "$HERE/user-data-cleanup.sh" >> "$root/DEBIAN/postrm"
+    cat >> "$root/DEBIAN/postrm" <<'EOF'
+        ;;
+esac
+exit 0
+EOF
+    chmod 755 "$root/DEBIAN/postrm"
     dpkg-deb --root-owner-group --build "$root" "$OUT/${name}_${VERSION}_amd64.deb" >/dev/null
     echo "built ${name}_${VERSION}_amd64.deb"
 }
@@ -83,7 +101,7 @@ build_rpm() {
     mkdir -p "$top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS,stage}
     stage "$top/stage" "$edition"
     local files
-    files=$(cd "$top/stage" && find . -type f | sed 's|^\.||' | sort)
+    files=$(cd "$top/stage" && find . \( -type f -o -type l \) | sed 's|^\.||' | sort)
     cat > "$top/SPECS/$name.spec" <<EOF
 Name:           $name
 Version:        $VERSION
@@ -108,6 +126,15 @@ cp -a $top/stage/. %{buildroot}/
 
 %files
 $files
+EOF
+    cat >> "$top/SPECS/$name.spec" <<'EOF'
+
+%postun
+if [ $1 -eq 0 ]; then
+EOF
+    cat "$HERE/user-data-cleanup.sh" >> "$top/SPECS/$name.spec"
+    cat >> "$top/SPECS/$name.spec" <<'EOF'
+fi
 EOF
     rpmbuild --quiet --define "_topdir $top" -bb "$top/SPECS/$name.spec"
     cp "$top"/RPMS/x86_64/*.rpm "$OUT/"
@@ -138,6 +165,8 @@ build_tarball() {
     mkdir -p "$dir"
     cp -a "$WORK/tar-stage/usr/." "$dir/"
     cp "$ROOT/README.md" "$ROOT/LICENSE" "$dir/"
+    cat "$HERE/uninstall-head.sh" "$HERE/user-data-cleanup.sh" > "$dir/uninstall.sh"
+    chmod 755 "$dir/uninstall.sh"
     tar -C "$WORK" -czf "$OUT/copal-$VERSION-linux-x86_64.tar.gz" "copal-$VERSION-linux-x86_64"
     echo "built copal-$VERSION-linux-x86_64.tar.gz"
 }
@@ -147,13 +176,14 @@ build_pkgbuilds() {
     local tarball="copal-$VERSION-linux-x86_64.tar.gz" sum
     sum=$(sha256sum "$OUT/$tarball" | cut -d' ' -f1)
     for edition in full lite; do
-        local name provides conflicts bins desktops
+        local name provides conflicts bins desktops link=""
         if [ "$edition" = full ]; then
             name=copal-bin; provides="'copal' 'copal-lite' 'copal-cli'"; conflicts="'copal' 'copal-lite-bin'"
             bins="copal copal-lite copal-cli"; desktops="$ID.desktop $ID.Lite.desktop"
         else
-            name=copal-lite-bin; provides="'copal-lite' 'copal-cli'"; conflicts="'copal' 'copal-bin'"
+            name=copal-lite-bin; provides="'copal' 'copal-lite' 'copal-cli'"; conflicts="'copal' 'copal-bin'"
             bins="copal-lite copal-cli"; desktops="$ID.Lite.desktop"
+            link="    ln -s copal-lite \"\$pkgdir/usr/bin/copal\""
         fi
         cat > "$OUT/$name.PKGBUILD" <<EOF
 # Maintainer: hakiguru <262621558+hakiguru@users.noreply.github.com>
@@ -174,6 +204,7 @@ sha256sums=('$sum')
 package() {
     cd "copal-\$pkgver-linux-x86_64"
     for b in $bins; do install -Dm755 "bin/\$b" "\$pkgdir/usr/bin/\$b"; done
+$link
     for d in $desktops; do install -Dm644 "share/applications/\$d" "\$pkgdir/usr/share/applications/\$d"; done
     cp -a share/icons share/mime share/metainfo "\$pkgdir/usr/share/"
     install -Dm644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"

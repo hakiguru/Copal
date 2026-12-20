@@ -38,8 +38,9 @@ Each part of the panel does one step on its own, with more choices:
 - [[Auto orientation|Auto-Orientation]] — four goals: Balanced, Strong, Clean, Low.
 - [[Hollowing and drain holes|Hollowing-and-Drain-Holes]] — wall thickness, automatic holes, holes
   by click, and a line that says if the holes really open the hollow.
-- [[Supports]] — auto supports, the base on the plate (pads, raft or none),
-  everywhere or islands only, supports by click that join the ones already there, selecting and
+- [[Supports]] — auto supports in three levels (light, medium, heavy), the base on the plate
+  (pads, raft or none), everywhere or islands only, supports by click that join the ones already
+  there, erasing by click, selecting and
   deleting, the islands check.
 
 ## Overhang check

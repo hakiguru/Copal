@@ -33,14 +33,17 @@ rendering (Mesa llvmpipe) as a fallback, and on a system without a desktop
 
 ## Packaging targets
 
-- **Windows:** installer (`.msi`) and portable `.zip`.
+- **Windows:** installer (Inno Setup `.exe`) and portable `.zip`.
 - **Linux:** AppImage, `.deb`, `.rpm`, AUR (`copal-bin`, `copal-lite-bin`, `copal-git`), Flatpak, `.tar.gz`.
-- Both `copal` and `copal-lite` get every Linux format.
+- Both `copal` and `copal-lite` get every Linux format. Every package gives the command `copal`
+  (the lite package links it to `copal-lite`). Removing a package removes settings, autosave and
+  print history; the presets in `~/.config/copal/presets` stay (`packaging/linux/user-data-cleanup.sh`).
 
 ## Presets
 
 - Copal ships no printers, resins or settings presets: the user adds them as files in the config folder.
-- `contrib/presets/` holds ready-made printer and resin files that are not part of the app.
+- `my-presets/` (not tracked) holds the project owner's own printer and resin files. Nothing in the
+  tracked project may name their printer, resin or settings.
 - See `docs/FORMATS.md` and `docs/PRESETS.md`.
 
 ## Tech stack (decided)
@@ -88,13 +91,8 @@ rendering (Mesa llvmpipe) as a fallback, and on a system without a desktop
 
 ## Test hardware
 
-- Main test printer: **Elegoo Saturn 4 Ultra 16K** (`.goo` format). Not built in: its file is in
-  `contrib/presets/` and is added by hand.
-- Main test resin: **Anycubic ABS-Like Resin Pro 2** (clear and grey).
-  Known good settings on that printer (from the owner's printed files): 0.03 mm layers,
-  1.3–1.4 s exposure, 5 bottom layers × 29 s, 5 transition layers, two-stage lift.
-  See `contrib/presets/` and `docs/research/lychee-2026-10.md`.
-- Other printers are marked *experimental* until someone confirms a real print.
+No fixed test printer. A printer file is added by hand in the config folder; a printer counts as
+confirmed only after someone reports a successful print of a file sliced by Copal.
 
 ## Repository map
 
@@ -109,7 +107,7 @@ docs/FEATURES.md   feature checklist vs Lychee Lite / Plus and Chitubox
 docs/RESEARCH.md   how we study Lychee and other slicers (black-box only)
 docs/CALIBRATION.md  calibration wizard: finding exposure for your resin batch
 CHANGELOG.md       release notes
-contrib/presets/   ready-made printers and resins (the owner's), not part of the app, added by hand
+my-presets/        the owner's own printer and resin files (not tracked, not part of the app)
 packaging/         installers: Linux (deb, rpm, AppImage, AUR, Flatpak) and Windows (Inno Setup)
 docs/research/     black-box notes about other slicers
 wiki/              wiki pages (published automatically)
@@ -145,11 +143,23 @@ tools/goocheck          independent .goo checker in Go: `go run ./tools/goocheck
 - `unsafe` is denied everywhere except the OpenGL renderer (`copal-ui-common/src/render.rs`).
 - Slicing crates are optimized in debug builds too (see `[profile.dev.package…]` in `Cargo.toml`).
 - The `.goo` image orientation is confirmed against Lychee with the F test model (0.2). The format
-  is called *stable* only after a real print on the Saturn 4 Ultra 16K.
+  is called *stable* only after a real print.
 - Supports, hollowing, drain holes and orientation live in `copal-supports` (engine) and
   `copal-core/src/prepare.rs` (commands); the Prepare tools panel is `copal-ui-common/src/prep.rs`.
   Supports are stored relative to the object position; rotate / scale / mirror clear them, move
   keeps them.
+- Automatic supports have three levels (`SupportSettings::level`: light, medium, heavy). The level
+  decides which contact classes are generated and how close they stand (`Plan` in
+  `copal-supports/src/generate.rs`): light = islands, start zone, overhangs and a wide grid on
+  steep faces; medium adds thin parts that lean out and faces that lean further; heavy adds every
+  face that looks down and thin parts of any size. Default is medium.
+- A support placed by hand is always tied to its neighbours (`link_new`: braces, or a bar where
+  there is no room for braces). Removing a support removes its ties, and what is left is tied
+  together again (`relink`). In the apps: click tools Add (A) and Erase (E), "Linked" selects
+  everything tied to the selection.
+- The base of the supports ends at the plate. Seen from below, the plate hides models and
+  supports: only the outline of the base is drawn (`SupportSet::base_outline`), in the 3D view
+  and in `copal-cli render --view under|bottom`.
 - A slice has three kinds of triangles (`Slicer::with_cuts`): the **body** (all shells of the models,
   a union), **cuts** (hollows and drain holes, inside out, removed from the body) and **keep**
   (supports, printed whatever the cuts say). Never add a hollow or a hole as plain body triangles.
@@ -165,6 +175,10 @@ tools/goocheck          independent .goo checker in Go: `go run ./tools/goocheck
   (`SupportSet::rebuild_base`).
 - Keyboard shortcuts are actions in `copal-ui-common/src/hotkeys.rs` (`ACTIONS`); users can change
   them. UI hints get keys from `Workspace::key_text`, never as fixed strings.
+- The app settings window is called **Settings** (was "Preferences"; action id `settings_window`,
+  console `settings window`). Every setting is in `copal_core::Settings` with a text key for
+  `settings key=value`, and does something: look, 3D view, prepare, files, history, slicing,
+  console.
 - The window is "Copal Slicer <version>"; `copal-ui-common/src/desktop.rs` gives AppImage and
   tar.gz users a desktop entry so the taskbar shows the logo.
 - Panels are laid out by one question: where would the user click first for this? See `docs/UI.md`.

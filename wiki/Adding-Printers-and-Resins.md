@@ -33,16 +33,16 @@ The other way:
 Or write the file yourself. Only three parts are required:
 
 ```toml
-brand = "Elegoo"
-model = "Saturn 4 Ultra 16K"
+brand = "Acme"
+model = "Printer 1"
 
 [screen]
-resolution = [15120, 6230]       # pixels, X and Y
-size_mm = [211.68, 118.37]       # size of the display area
+resolution = [11520, 5120]       # pixels, X and Y
+size_mm = [218.88, 122.88]       # size of the display area
 mirror_y = true                  # flip the image top to bottom
 
 [build]
-height_mm = 220.0
+height_mm = 200.0
 
 [file]
 format = "goo"
@@ -50,11 +50,6 @@ format = "goo"
 
 A printer without an `id` is `my/<file name>`. Copal writes `.goo` files today: a printer with another format can be laid out
 and prepared, and exports as soon as Copal learns that format.
-
-### Ready-made files in the repository
-[`contrib/presets`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) holds
-ready-made files that are not part of Copal, starting with the project owner's printer and resin. Add them with
-**Import file…**, drop them on the window, or copy them into the folders above.
 
 ### Add a resin
 Set the exposure and motion, then **Settings → Resin → My resin → Save as my resin**.
@@ -68,11 +63,10 @@ folder. A broken file is named in the console with the reason.
 **Delete** next to **Save as my printer** removes the file of the personal printer you have chosen.
 
 ## Share with the project
-The project's collection of printer and resin files is open too: `contrib/presets/`.
+The project's collection of printer and resin files is open: send yours with a pull request or an issue.
 
 ### Add a printer
-1. Take your printer file, or copy one from `contrib/presets/printers/` in the
-   [repository](https://github.com/hakiguru/Copal).
+1. Take your printer file from your printer folder.
 2. Fill in the screen resolution, display size, build height and file format from the
    **manufacturer's spec page**. Put the link in `[sources]`.
 3. Open a pull request, or attach the file to an issue.

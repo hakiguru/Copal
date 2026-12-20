@@ -2,10 +2,16 @@
 //!
 //! 1. Contact points, most important first:
 //!    - islands, found on test layers: parts of a layer with nothing under them,
-//!    - the lowest vertices of the mesh (the very first things that print),
+//!    - the lowest zone of the mesh (the very first things that print),
 //!    - edges: the free rims of overhangs, at even steps,
-//!    - the lowest point of every overhang area,
-//!    - a regular grid over faces that point down more steeply than the overhang angle.
+//!    - a regular grid over faces that point down more steeply than the overhang angle,
+//!    - a wider grid over faces that look down less steeply than that (they print, but they
+//!      pull on the film and the layers below),
+//!    - thin parts that lean out or look down.
+//!
+//!    How much of this is used depends on the level: light takes the obvious overhangs and a
+//!    wide grid on the steep faces, medium adds the places that may break, heavy adds
+//!    everything that might fail to print.
 //!
 //!    An overhang gets a point only where the model itself does not hold it: a ledge that
 //!    has the model within a couple of millimetres below or beside it prints as a bridge.
@@ -15,10 +21,11 @@
 //!    body to the plate. When something is in the way, the body bends around it (a knee), and if
 //!    that does not work either, it stands on the model below. Close neighbours share one trunk
 //!    when parenting is on.
-//! 3. Neighbouring supports get cross braces, and the feet get a base on the plate.
+//! 3. Neighbouring supports get cross braces, and the feet get a base on the plate. A support
+//!    placed by hand is tied into what is there; one that is taken away takes its ties with it.
 
 use copal_mesh::bvh::{Bvh, Hit};
-use copal_presets::{BaseKind, SupportSettings};
+use copal_presets::{BaseKind, SupportLevel, SupportSettings};
 use glam::{Vec2, Vec3};
 
 use crate::islands::find_islands_in;
@@ -84,6 +91,10 @@ pub enum Reason {
     Edge,
     /// The grid over an overhang.
     Grid,
+    /// The grid over a face that looks down, but less steeply than an overhang.
+    Steep,
+    /// A thin part that leans out or looks down.
+    Thin,
 }
 
 impl Reason {
@@ -91,6 +102,57 @@ impl Reason {
     /// they can't be routed.
     fn must(self) -> bool {
         matches!(self, Reason::Island | Reason::Minimum)
+    }
+}
+
+/// What a level of automatic supports adds, and how close its supports stand.
+#[derive(Debug, Clone, Copy)]
+struct Plan {
+    /// Distance between supports on the overhangs, as a share of the spacing of the settings.
+    pitch: f32,
+    /// Faces that look down less steeply than the overhang angle, up to this angle from the
+    /// horizontal, get a grid of their own. `None`: none.
+    steep_angle_deg: Option<f32>,
+    /// Distance between those supports, as a share of the spacing.
+    steep_pitch: f32,
+    /// Parts thinner than this get supports on the faces that lean out or look down, mm.
+    /// `None`: thin parts are not looked for.
+    thin_mm: Option<f32>,
+    /// Only faces whose normal points lower than this are looked at for thin parts: steep
+    /// faces for the lower levels, walls too for the highest.
+    thin_max_nz: f32,
+    /// Distance between the supports on thin parts, as a share of the spacing.
+    thin_pitch: f32,
+}
+
+impl Plan {
+    fn for_level(level: SupportLevel) -> Plan {
+        match level {
+            SupportLevel::Light => Plan {
+                pitch: 1.0,
+                steep_angle_deg: Some(65.0),
+                steep_pitch: 1.9,
+                thin_mm: None,
+                thin_max_nz: 0.0,
+                thin_pitch: 1.0,
+            },
+            SupportLevel::Medium => Plan {
+                pitch: 0.9,
+                steep_angle_deg: Some(75.0),
+                steep_pitch: 1.5,
+                thin_mm: Some(2.0),
+                thin_max_nz: -0.15,
+                thin_pitch: 1.4,
+            },
+            SupportLevel::Heavy => Plan {
+                pitch: 0.75,
+                steep_angle_deg: Some(85.0),
+                steep_pitch: 1.2,
+                thin_mm: Some(4.0),
+                thin_max_nz: 0.3,
+                thin_pitch: 1.1,
+            },
+        }
     }
 }
 
@@ -183,33 +245,166 @@ pub fn find_overhangs(bvh: &Bvh, cos_limit: f32, spacing: f32, zmin: f32) -> Ove
         }
 
         // A regular grid over the face: rows shifted by half a step, like a honeycomb.
-        let det = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-        if det.abs() < 1e-9 {
+        let pitch = pitch_at(a.z.min(b.z).min(c.z));
+        honeycomb(a, b, c, n, pitch, Reason::Grid, &mut out.contacts);
+    }
+    out
+}
+
+/// Points of a honeycomb grid (rows shifted by half a step) over the triangle `a`, `b`, `c`
+/// with the face normal `n`. `pitch` is the step seen from above.
+fn honeycomb(
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    n: Vec3,
+    pitch: f32,
+    reason: Reason,
+    out: &mut Vec<Contact>,
+) {
+    let (s, t) = ([a.x, b.x, c.x], [a.y, b.y, c.y]);
+    grid_2d(a, b, c, n, s, t, pitch, reason, out);
+}
+
+/// Like [`honeycomb`], with the step measured on the face itself. A wall has no area seen from
+/// above, so its points have to be laid out in its own plane.
+fn honeycomb_on_face(
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    n: Vec3,
+    pitch: f32,
+    reason: Reason,
+    out: &mut Vec<Contact>,
+) {
+    let u = Vec3::Z.cross(n).normalize_or_zero();
+    if u == Vec3::ZERO {
+        return honeycomb(a, b, c, n, pitch, reason, out);
+    }
+    let v = n.cross(u);
+    let (s, t) = (
+        [a.dot(u), b.dot(u), c.dot(u)],
+        [a.dot(v), b.dot(v), c.dot(v)],
+    );
+    grid_2d(a, b, c, n, s, t, pitch, reason, out);
+}
+
+/// The honeycomb grid of a triangle whose corners are at `(s, t)` in some plane.
+#[allow(clippy::too_many_arguments)]
+fn grid_2d(
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    n: Vec3,
+    s: [f32; 3],
+    t: [f32; 3],
+    pitch: f32,
+    reason: Reason,
+    out: &mut Vec<Contact>,
+) {
+    let det = (t[1] - t[2]) * (s[0] - s[2]) + (s[2] - s[1]) * (t[0] - t[2]);
+    if det.abs() < 1e-9 {
+        return;
+    }
+    let row = pitch * 0.866_025_4;
+    let (lo_s, hi_s) = (s[0].min(s[1]).min(s[2]), s[0].max(s[1]).max(s[2]));
+    let (lo_t, hi_t) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+    let (j0, j1) = ((lo_t / row).ceil() as i64, (hi_t / row).floor() as i64);
+    for j in j0..=j1 {
+        let y = j as f32 * row;
+        let shift = if j & 1 == 1 { 0.5 * pitch } else { 0.0 };
+        let i0 = ((lo_s - shift) / pitch).ceil() as i64;
+        let i1 = ((hi_s - shift) / pitch).floor() as i64;
+        for ii in i0..=i1 {
+            let x = ii as f32 * pitch + shift;
+            let u = ((t[1] - t[2]) * (x - s[2]) + (s[2] - s[1]) * (y - t[2])) / det;
+            let v = ((t[2] - t[0]) * (x - s[2]) + (s[0] - s[2]) * (y - t[2])) / det;
+            let w = 1.0 - u - v;
+            if u < 0.0 || v < 0.0 || w < 0.0 {
+                continue;
+            }
+            out.push(Contact {
+                point: a * u + b * v + c * w,
+                normal: n,
+                reason,
+            });
+        }
+    }
+}
+
+/// The step of a grid seen from above for a face with the normal `n`, so that the points are
+/// about `pitch` apart on the face itself: a steep face is a thin strip seen from above.
+fn pitch_seen_from_above(n: Vec3, pitch: f32, z: f32, zmin: f32) -> f32 {
+    let zone = if z - zmin < HEAVY_ZONE {
+        HEAVY_DENSER
+    } else {
+        1.0
+    };
+    pitch * zone * n.z.abs().clamp(0.25, 1.0)
+}
+
+/// A grid over the faces that look down less steeply than an overhang: `-n.z` is above
+/// `cos_low` and at most `cos_high`. They print without supports, but every layer of them
+/// grows outwards and pulls on the film, so a model that stands on them is held badly.
+fn find_steep(bvh: &Bvh, cos_low: f32, cos_high: f32, pitch: f32, zmin: f32) -> Vec<Contact> {
+    let mut out = Vec::new();
+    if cos_low >= cos_high {
+        return out;
+    }
+    for t in bvh.triangles() {
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let e = (b - a).cross(c - a);
+        let len = e.length();
+        if len < 1e-9 {
             continue;
         }
-        let pitch = pitch_at(a.z.min(b.z).min(c.z));
-        let row = pitch * 0.866_025_4;
-        let lo = a.min(b).min(c);
-        let hi = a.max(b).max(c);
-        let (j0, j1) = ((lo.y / row).ceil() as i64, (hi.y / row).floor() as i64);
-        for j in j0..=j1 {
-            let y = j as f32 * row;
-            let shift = if j & 1 == 1 { 0.5 * pitch } else { 0.0 };
-            let i0 = ((lo.x - shift) / pitch).ceil() as i64;
-            let i1 = ((hi.x - shift) / pitch).floor() as i64;
-            for ii in i0..=i1 {
-                let x = ii as f32 * pitch + shift;
-                let u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / det;
-                let v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / det;
-                let w = 1.0 - u - v;
-                if u < 0.0 || v < 0.0 || w < 0.0 {
-                    continue;
-                }
-                out.contacts.push(Contact {
-                    point: a * u + b * v + c * w,
-                    normal: n,
-                    reason: Reason::Grid,
-                });
+        let n = e / len;
+        if -n.z <= cos_low || -n.z > cos_high || a.z.max(b.z).max(c.z) <= ON_PLATE {
+            continue;
+        }
+        let p = pitch_seen_from_above(n, pitch, a.z.min(b.z).min(c.z), zmin);
+        honeycomb(a, b, c, n, p, Reason::Steep, &mut out);
+    }
+    out
+}
+
+/// Points on the thin parts of a model: where a face that leans out or looks down (its normal
+/// is lower than `max_nz`, and it is not an overhang already) has less than `limit` mm of
+/// material behind it. Thin parts snap under the pull of the layers above them.
+fn find_thin(
+    bvh: &Bvh,
+    cos_limit: f32,
+    limit: f32,
+    max_nz: f32,
+    pitch: f32,
+    zmin: f32,
+) -> Vec<Contact> {
+    let mut out = Vec::new();
+    let mut grid = Vec::new();
+    for t in bvh.triangles() {
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let e = (b - a).cross(c - a);
+        let len = e.length();
+        if len < 1e-9 {
+            continue;
+        }
+        let n = e / len;
+        if n.z >= max_nz || -n.z > cos_limit || a.z.max(b.z).max(c.z) <= ON_PLATE {
+            continue;
+        }
+        let zone = if a.z.min(b.z).min(c.z) - zmin < HEAVY_ZONE {
+            HEAVY_DENSER
+        } else {
+            1.0
+        };
+        grid.clear();
+        honeycomb_on_face(a, b, c, n, pitch * zone, Reason::Thin, &mut grid);
+        for c in &grid {
+            // From just inside the surface straight through the part.
+            if let Some(hit) = bvh.raycast(c.point - n * 0.05, -n, 0.0, limit)
+                && hit.t + 0.05 < limit
+            {
+                out.push(*c);
             }
         }
     }
@@ -683,8 +878,28 @@ pub fn generate_for(
         }
     }
     if mode == Mode::Auto {
+        let plan = Plan::for_level(s.level);
         let cos_limit = s.overhang_angle_deg.to_radians().cos();
-        let found = find_overhangs(bvh, cos_limit, spacing, zmin).contacts;
+        let mut found = find_overhangs(bvh, cos_limit, spacing * plan.pitch, zmin).contacts;
+        if let Some(angle) = plan.steep_angle_deg {
+            found.extend(find_steep(
+                bvh,
+                angle.to_radians().cos(),
+                cos_limit,
+                spacing * plan.steep_pitch,
+                zmin,
+            ));
+        }
+        if let Some(limit) = plan.thin_mm {
+            found.extend(find_thin(
+                bvh,
+                cos_limit,
+                limit,
+                plan.thin_max_nz,
+                spacing * plan.thin_pitch,
+                zmin,
+            ));
+        }
         cands.extend(found.into_iter().filter(|c| {
             // Models are often made of parts that overlap. The underside of a part that is
             // buried in another one is not a surface: a support there would only poke out of
@@ -713,15 +928,19 @@ pub fn generate_for(
     let mut placed: Vec<Support> = Vec::new();
     let mut trunks: Vec<Trunk> = Vec::new();
     let join_reach = spacing * 0.8;
+    let plan = Plan::for_level(s.level);
     for c in cands {
         let heavy = c.point.z - zmin < HEAVY_ZONE;
-        let local = spacing * if heavy { HEAVY_DENSER } else { 1.0 };
+        let zone = if heavy { HEAVY_DENSER } else { 1.0 };
         let min_dist = match c.reason {
             // Every island needs a support of its own; two that almost touch share one.
             Reason::Island => 0.6,
             // Rough surfaces have many tiny low points; one support holds a group of them.
-            Reason::Minimum | Reason::Edge => 0.8 * local,
-            Reason::Grid => 0.75 * local,
+            Reason::Minimum => 0.8 * spacing * HEAVY_DENSER,
+            Reason::Edge => 0.8 * spacing * plan.pitch * zone,
+            Reason::Grid => 0.75 * spacing * plan.pitch * zone,
+            Reason::Steep => 0.75 * spacing * plan.steep_pitch * zone,
+            Reason::Thin => 0.75 * spacing * plan.thin_pitch,
         };
         if grid.near(c.point, min_dist) || target.avoids(c.point) {
             continue;
@@ -963,6 +1182,104 @@ fn brace_all(set: &mut SupportSet, router: &Router, position: Vec3) {
     }
 }
 
+/// A horizontal bar between the trunks `a` and `b`, at a height where both have a body. Short
+/// supports have no room for a zigzag of braces; the bar makes them one piece with their
+/// neighbours. Returns how many were added.
+fn tie_pair(set: &mut SupportSet, router: &Router, position: Vec3, a: u32, b: u32) -> usize {
+    let (Some(sa), Some(sb)) = (set.get(a).copied(), set.get(b).copied()) else {
+        return 0;
+    };
+    let (Some((a0, a1)), Some((b0, b1))) = (
+        column_span(set, &sa, position),
+        column_span(set, &sb, position),
+    ) else {
+        return 0;
+    };
+    let pa = sa.column_top().truncate() + position.truncate();
+    let pb = sb.column_top().truncate() + position.truncate();
+    let dist = pa.distance(pb);
+    let (lo, hi) = (a0.max(b0), a1.min(b1));
+    if dist < 0.8 || hi - lo < 0.4 {
+        return 0;
+    }
+    let z = (lo + hi) / 2.0;
+    let p0 = pa.extend(z);
+    let d = pb.extend(z) - p0;
+    let len = d.length();
+    // The ends sit inside the bodies, so only the middle has to be clear.
+    if router.occluded(p0, d / len, 0.5, len - 0.5) {
+        return 0;
+    }
+    set.braces.push(Brace {
+        a,
+        b,
+        za: z - position.z,
+        zb: z - position.z,
+        diameter: (0.6 * sa.diameter.min(sb.diameter)).max(0.4),
+    });
+    1
+}
+
+/// Ties the support `id` to the trunks next to it: cross braces where there is room for them, a
+/// bar where there is none. Returns the trunks it is tied to.
+fn link_new(
+    set: &mut SupportSet,
+    router: &Router,
+    position: Vec3,
+    id: u32,
+    reach: f32,
+) -> Vec<u32> {
+    let Some(me) = set.get(id).copied() else {
+        return Vec::new();
+    };
+    // A support that stands on the model has nothing below it to be tied to.
+    if me.foot != Foot::Plate {
+        return Vec::new();
+    }
+    let here = me.column_top().truncate();
+    let mut near: Vec<(f32, u32)> = trunk_nodes(set)
+        .into_iter()
+        .filter(|(o, _)| *o != id)
+        .map(|(o, xy)| (xy.distance(here), o))
+        .filter(|(d, _)| *d <= reach)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut tied = Vec::new();
+    for (_, o) in near {
+        if tied.len() >= BRACE_NEIGHBOURS {
+            break;
+        }
+        let (a, b) = (id.min(o), id.max(o));
+        if brace_pair(set, router, position, a, b) > 0 || tie_pair(set, router, position, a, b) > 0
+        {
+            tied.push(o);
+        }
+    }
+    tied
+}
+
+/// Ties every trunk that has no brace to the trunks next to it, so that taking a support away
+/// never leaves a neighbour standing alone.
+pub fn relink(set: &mut SupportSet, target: &Target, position: Vec3, s: &SupportSettings) {
+    if set.supports.len() < 2 {
+        return;
+    }
+    let router = target.router(s, set.base_top());
+    let reach = brace_reach(s).max(20.0);
+    let nodes = trunk_nodes(set);
+    let mut tied: std::collections::HashSet<u32> =
+        set.braces.iter().flat_map(|b| [b.a, b.b]).collect();
+    for (id, _) in nodes {
+        if tied.contains(&id) {
+            continue;
+        }
+        for o in link_new(set, &router, position, id, reach) {
+            tied.insert(o);
+        }
+        tied.insert(id);
+    }
+}
+
 /// Adds one support by hand at `point` (on the model surface, world space) with the surface
 /// `normal`. It becomes part of what is there already: next to a trunk it leans over and joins
 /// it (when parenting is on), otherwise it gets its own body and, with `brace`, braces to the
@@ -1058,27 +1375,9 @@ pub fn add_manual_for(
         manual: true,
     });
     if brace && !joined {
-        let me = set
-            .get(id)
-            .map(|x| x.column_top().truncate())
-            .unwrap_or_default();
-        let reach = brace_reach(s).max(12.0);
-        let mut near: Vec<(f32, u32)> = trunk_nodes(set)
-            .into_iter()
-            .filter(|(o, _)| *o != id)
-            .map(|(o, xy)| (xy.distance(me), o))
-            .filter(|(d, _)| *d <= reach)
-            .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut tied = 0;
-        for (_, o) in near {
-            if tied >= BRACE_NEIGHBOURS {
-                break;
-            }
-            if brace_pair(set, &router, position, id.min(o), id.max(o)) > 0 {
-                tied += 1;
-            }
-        }
+        // A support asked for by hand reaches further than the automatic ones: the user wants
+        // it to be part of what is there.
+        link_new(set, &router, position, id, brace_reach(s).max(20.0));
     }
     set.rebuild_raft(raft_wanted, s.raft_margin_mm);
     Some(id)
@@ -1204,6 +1503,96 @@ mod tests {
         let mesh = build_mesh(&set, pos);
         assert!(mesh.mesh.volume() > 0.0);
         assert_eq!(mesh.ranges.len(), set.supports.len());
+    }
+
+    #[test]
+    fn every_level_adds_supports() {
+        let (bvh, pos) = tilted_cube(8.0);
+        let count = |level| {
+            let s = SupportSettings {
+                level,
+                ..SupportSettings::default()
+            };
+            generate(&bvh, pos, &s, Mode::Auto, None).supports.len()
+        };
+        let (light, medium, heavy) = (
+            count(SupportLevel::Light),
+            count(SupportLevel::Medium),
+            count(SupportLevel::Heavy),
+        );
+        assert!(light > 25, "only {light} supports in light");
+        assert!(light < medium && medium < heavy, "{light} {medium} {heavy}");
+    }
+
+    #[test]
+    fn thin_walls_get_supports_only_on_the_highest_level() {
+        // A wall 1.5 mm thick standing straight up: it prints, but it is thin.
+        let mut m = Mesh::cuboid(Vec3::new(1.5, 12.0, 20.0));
+        let pos = Vec3::new(0.0, 0.0, 6.0);
+        let bvh = Bvh::from_mesh(&m, &Mat4::from_translation(pos));
+        let count = |level| {
+            let s = SupportSettings {
+                level,
+                ..SupportSettings::default()
+            };
+            generate(&bvh, pos, &s, Mode::Auto, None)
+                .supports
+                .iter()
+                .filter(|x| (x.tip.z + pos.z) > 10.0)
+                .count()
+        };
+        assert_eq!(count(SupportLevel::Light), 0);
+        assert_eq!(count(SupportLevel::Medium), 0);
+        assert!(
+            count(SupportLevel::Heavy) >= 4,
+            "{}",
+            count(SupportLevel::Heavy)
+        );
+        m.positions.clear();
+    }
+
+    #[test]
+    fn a_support_that_loses_its_neighbour_is_tied_to_the_next() {
+        let (bvh, pos) = tilted_cube(20.0);
+        let s = SupportSettings::default();
+        let mut set = SupportSet {
+            raft_thickness: s.raft_thickness_mm,
+            base_diameter: s.base_diameter_mm,
+            ..SupportSet::default()
+        };
+        // Three trunks under the cube, away from it: only the first two are tied.
+        let mut trunk = |x: f32| {
+            set.push(Support {
+                id: 0,
+                tip: Vec3::new(x, -25.0, 18.0) - pos,
+                normal: Vec3::NEG_Z,
+                joint: Vec3::new(x, -25.0, 16.0) - pos,
+                knee: None,
+                foot: Foot::Plate,
+                tip_diameter: 0.45,
+                diameter: 1.2,
+                manual: true,
+            })
+        };
+        let (a, b, c) = (trunk(0.0), trunk(4.0), trunk(-4.0));
+        set.braces.push(Brace {
+            a,
+            b,
+            za: 8.0 - pos.z,
+            zb: 8.0 - pos.z,
+            diameter: 0.7,
+        });
+        // Taking the second one away takes the tie with it.
+        assert_eq!(set.remove(&[b]), 1);
+        assert!(set.braces.is_empty());
+        relink(&mut set, &Target::solid(&bvh), pos, &s);
+        assert!(
+            set.braces
+                .iter()
+                .any(|x| (x.a == a && x.b == c) || (x.a == c && x.b == a)),
+            "{:?}",
+            set.braces
+        );
     }
 
     #[test]

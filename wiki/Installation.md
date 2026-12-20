@@ -26,7 +26,8 @@ sudo apt install ./copal_<version>_amd64.deb
 sudo apt install ./copal-lite_<version>_amd64.deb
 ```
 
-Remove with `sudo apt remove copal`.
+Start it with `copal` from a terminal (the lite package links `copal` to Copal Lite) or from
+the app menu. Remove with `sudo apt remove copal` — see [Uninstalling](#uninstalling).
 
 ## Fedora, openSUSE
 
@@ -84,5 +85,21 @@ Install the new version the same way, it replaces the old one. An apt repository
 
 ## Uninstalling
 
-Use your package manager (Windows: *Settings → Apps → Copal → Uninstall*). Settings stay in
-`~/.config/copal` (Linux) or `%APPDATA%\Copal` (Windows) — delete that folder to remove them too.
+One command takes Copal off the machine together with what it wrote for you: the settings
+(`settings.json`), the autosave, the print history and the desktop entry it made itself.
+
+| System | Command |
+|---|---|
+| Ubuntu, Debian, Mint | `sudo apt remove copal` (or `copal-lite`) |
+| Fedora, openSUSE | `sudo dnf remove copal` |
+| Arch | `sudo pacman -R copal-bin` |
+| Unpacked `tar.gz` | `sudo ./uninstall.sh` in the unpacked folder |
+
+**Your presets stay**: printers, resins and the other presets in `~/.config/copal/presets`
+(Windows: `%APPDATA%\Copal\presets`) are your work and are kept. The folder goes only when
+nothing is left in it. To remove them too, delete `~/.config/copal/presets`.
+
+Windows: *Settings → Apps → Copal → Uninstall*. The folder `%APPDATA%\Copal` stays.
+
+AppImage and Flatpak: delete the file (`flatpak uninstall io.github.hakiguru.Copal`), then
+`~/.var/app/io.github.hakiguru.Copal` holds the settings and history of the Flatpak.
