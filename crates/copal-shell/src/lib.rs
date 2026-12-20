@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use copal_core::presets::{
-    ExposureSettings, HollowSettings, Imported, Kind, LayoutSettings, MotionSettings, Printer,
-    Resin, ResinProfile, SupportSettings, slug,
+    Build, ExposureSettings, FileInfo, HollowSettings, Imported, Kind, LayoutSettings, Motion,
+    MotionSettings, Printer, Resin, ResinProfile, Screen, Status, SupportSettings, UserPresets,
+    check_printer, slug,
 };
 use copal_core::prints::{Outcome, PrintHistory};
 use copal_core::time::{DateTime, format_duration};
@@ -89,7 +90,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "presets",
-        "presets [save|load|delete <kind> <name> | import <file.toml> | folder | reload]  your saved settings, printers and resins",
+        "presets [save|load|delete <kind> <name> | add printer <name> … | import <file.toml> | folder | reload]  your saved settings, printers and resins",
     ),
     ("printers", "printers  every printer Copal knows"),
     ("redo", "redo  repeat the last undone step"),
@@ -454,7 +455,8 @@ impl Shell {
             e.layer_height_mm, e.exposure_s, e.bottom_layers, e.bottom_exposure_s
         ));
         if let Some(b) = d.bounds() {
-            let layers = (b.max.z.max(0.0) / e.layer_height_mm).ceil() as u32;
+            // Same count as the slicer: the layers whose middle is inside the model.
+            let layers = (b.max.z.max(0.0) / e.layer_height_mm + 0.5).floor() as u32;
             out.info(format!(
                 "Height   {:.2} mm, {layers} layers, about {} to print",
                 b.max.z,
@@ -708,14 +710,10 @@ impl Shell {
                     "[{id}] nothing hangs over at {angle}°: it prints without supports"
                 )),
                 Ok(o) => {
+                    out.info(format!("[{id}] {:.1} mm² hang over at {angle}°", o.area));
                     out.info(format!(
-                        "[{id}] {:.1} mm² hang over at {angle}°, in {} separate areas",
-                        o.area, o.regions
-                    ));
-                    out.info(format!(
-                        "    {} lowest points, {:.1} mm of edges to hold, {} places for supports",
-                        o.minima,
-                        o.edge_length,
+                        "    {:.1} mm of free edges to hold, {} places for supports",
+                        o.rim_length,
                         o.contacts.len()
                     ));
                     out.info(format!("    add them with: supports auto {id}"));
@@ -805,9 +803,6 @@ impl Shell {
                 ));
             }
             out.info(format!("Folder: {}", user.dir.display()));
-            if self.session.doc.printer.is_some() {
-                out.info("Built-in support presets: light, medium, heavy (`presets load supports medium`)");
-            }
             return;
         }
         match action {
@@ -884,6 +879,7 @@ impl Shell {
                 }
                 return;
             }
+            "add" => return self.add_printer(out, &user, &args[1..]),
             _ => {}
         }
         let (Some(kind_name), Some(_)) = (args.get(1), args.get(2)) else {
@@ -963,23 +959,7 @@ impl Shell {
                     }
                     Kind::Exposure => load_line::<ExposureSettings>(&user, kind, &name, "print"),
                     Kind::Motion => load_line::<MotionSettings>(&user, kind, &name, "print"),
-                    Kind::Supports => {
-                        match copal_core::presets::builtin_supports()
-                            .iter()
-                            .find(|(n, _)| *n == name)
-                        {
-                            Some((_, b)) => {
-                                // A built-in preset sets how strong supports are; the kind of
-                                // base the user chose stays.
-                                let now = self.session.doc.settings.supports;
-                                let mut b = *b;
-                                b.raft = now.raft;
-                                b.base = now.base;
-                                Ok(line_from("supports", &b))
-                            }
-                            None => load_line::<SupportSettings>(&user, kind, &name, "supports"),
-                        }
-                    }
+                    Kind::Supports => load_line::<SupportSettings>(&user, kind, &name, "supports"),
                     Kind::Hollow => load_line::<HollowSettings>(&user, kind, &name, "hollow"),
                     Kind::Layout => load_line::<LayoutSettings>(&user, kind, &name, "layout"),
                 };
@@ -1038,8 +1018,138 @@ impl Shell {
                 Err(e) => out.err(e),
             },
             other => out.err(format!(
-                "unknown action `{other}`: list, save, load, delete, import, folder or reload"
+                "unknown action `{other}`: list, save, load, delete, add, import, folder or reload"
             )),
+        }
+    }
+
+    /// `presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm>
+    /// format=<ext> [mirror_x=true|false] [mirror_y=true|false] [tsmc=true|false]`: a printer
+    /// typed in by hand, written to the personal printer folder.
+    fn add_printer(&self, out: &mut Out, user: &UserPresets, args: &[String]) {
+        const USAGE: &str = "usage: presets add printer <name> brand=<brand> resolution=<x>,<y> \
+                             size=<x>,<y> height=<mm> format=<ext> [mirror_x=true|false] \
+                             [mirror_y=true|false] [tsmc=true|false]";
+        if args.first().map(String::as_str) != Some("printer") {
+            return out.err(USAGE);
+        }
+        let mut keys: std::collections::BTreeMap<&str, &str> = Default::default();
+        let mut words = Vec::new();
+        for a in &args[1..] {
+            match a.split_once('=') {
+                Some((k, v)) => {
+                    keys.insert(k, v);
+                }
+                None => words.push(a.as_str()),
+            }
+        }
+        let name = words.join(" ");
+        if name.trim().is_empty() {
+            return out.err("give the printer a name");
+        }
+        let text = |key: &str| keys.get(key).copied().unwrap_or("").trim().to_string();
+        let pair = |key: &str| -> Result<[f32; 2], String> {
+            let raw = text(key);
+            let parts: Vec<f32> = raw
+                .split(',')
+                .map(|p| p.trim().parse::<f32>().map_err(|_| format!("{key}={raw}")))
+                .collect::<Result<_, _>>()?;
+            if parts.len() != 2 {
+                return Err(format!("{key} needs two numbers, like 15120,6230"));
+            }
+            Ok([parts[0], parts[1]])
+        };
+        let flag = |key: &str| match text(key).to_lowercase().as_str() {
+            "" | "false" | "no" | "0" => Ok(false),
+            "true" | "yes" | "1" => Ok(true),
+            other => Err(format!("{key}={other}: expected true or false")),
+        };
+        let resolution = pair("resolution").and_then(|v| {
+            if v.iter().any(|n| *n <= 0.0 || n.fract() != 0.0) {
+                Err("resolution needs two whole numbers above 0 (pixels, X and Y)".into())
+            } else {
+                Ok([v[0] as u32, v[1] as u32])
+            }
+        });
+        let (resolution, size, height, mirror_x, mirror_y, tsmc) = (
+            resolution,
+            pair("size"),
+            text("height")
+                .parse::<f32>()
+                .map_err(|_| "height=<mm>".to_string()),
+            flag("mirror_x"),
+            flag("mirror_y"),
+            flag("tsmc"),
+        );
+        let (resolution, size, height, mirror_x, mirror_y, tsmc) =
+            match (resolution, size, height, mirror_x, mirror_y, tsmc) {
+                (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e), Ok(f)) => (a, b, c, d, e, f),
+                (Err(e), _, _, _, _, _)
+                | (_, Err(e), _, _, _, _)
+                | (_, _, Err(e), _, _, _)
+                | (_, _, _, Err(e), _, _)
+                | (_, _, _, _, Err(e), _)
+                | (_, _, _, _, _, Err(e)) => return out.err(e),
+            };
+        // What a .goo printer needs besides the format name; other formats get nothing.
+        let goo = text("format").eq_ignore_ascii_case("goo");
+        // The name is the model, or the brand and the model. The brand is not repeated in
+        // the model, so the printer reads "Elegoo Saturn 4", not "Elegoo Elegoo Saturn 4".
+        let name = name.trim();
+        let brand = text("brand");
+        let model = name
+            .strip_prefix(&format!("{brand} "))
+            .unwrap_or(name)
+            .to_string();
+        let printer = Printer {
+            id: format!("my/{}", slug(name)),
+            brand,
+            model,
+            status: Status::Experimental,
+            screen: Screen {
+                resolution,
+                size_mm: size,
+                mirror_x,
+                mirror_y,
+                greyscale_bits: 8,
+            },
+            build: Build { height_mm: height },
+            file: FileInfo {
+                format: text("format"),
+                format_version: if goo { "V3.0".into() } else { String::new() },
+                thumbnails: if goo {
+                    vec![[116, 116], [290, 290]]
+                } else {
+                    Vec::new()
+                },
+                anti_aliasing_levels: 8,
+            },
+            motion: Motion {
+                supports_tsmc: tsmc,
+            },
+            sources: std::collections::BTreeMap::from([(
+                "values".to_string(),
+                "typed in by hand".to_string(),
+            )]),
+        };
+        let printer = match check_printer(printer, &slug(name)) {
+            Ok(p) => p,
+            Err(e) => return out.err(e.to_string()),
+        };
+        match user.save(Kind::Printer, name, &printer) {
+            Ok(path) => {
+                copal_core::set_library(copal_core::load_user_library());
+                out.info(format!(
+                    "Added printer {} ({})",
+                    printer.name(),
+                    path.display()
+                ));
+                out.info(format!(
+                    "Use it: project.set_printer printer={}",
+                    quote(&printer.id)
+                ));
+            }
+            Err(e) => out.err(e.to_string()),
         }
     }
 
@@ -1376,7 +1486,7 @@ impl Shell {
                     .to_vec()
                 } else if head == "presets" {
                     [
-                        "save", "load", "delete", "list", "import", "folder", "reload",
+                        "save", "load", "delete", "add", "list", "import", "folder", "reload",
                     ]
                     .iter()
                     .map(|s| s.to_string())
@@ -1530,13 +1640,21 @@ mod tests {
         r.iter().map(Reply::text).collect::<Vec<_>>().join("\n")
     }
 
+    /// Copal ships no printers: tests that need one put it in the library.
+    fn test_library() -> copal_core::presets::Library {
+        let mut lib = copal_core::presets::Library::default();
+        lib.printers.push(copal_core::presets::test_printer());
+        lib
+    }
+
     #[test]
     fn document_and_shell_commands() {
+        copal_core::set_library(test_library());
         let dir = tempfile::tempdir().unwrap();
         let mut s = shell(dir.path());
         assert!(text(&s.run("help")).contains("export"));
         assert!(text(&s.run("help print.set")).contains("exposure_s"));
-        s.run("project.set_printer printer=elegoo/saturn-4-ultra-16k");
+        s.run("project.set_printer printer=my/test-printer");
         s.run("object.add_cube size=4");
         assert_eq!(s.session.doc.objects().len(), 1);
         assert!(text(&s.run("steps")).contains("object.add_cube size=4"));
@@ -1548,14 +1666,15 @@ mod tests {
         assert!(text(&s.run("info")).contains("4.00 × 4.00 × 4.00 mm"));
         assert!(text(&s.run("settings print")).contains("exposure_s"));
         assert!(matches!(s.run("object.move id=9 x=1")[0], Reply::Error(_)));
-        assert!(text(&s.run("printers")).contains("* elegoo/saturn-4-ultra-16k"));
+        assert!(text(&s.run("printers")).contains("* my/test-printer"));
     }
 
     #[test]
     fn export_records_history_and_reopens_the_snapshot() {
+        copal_core::set_library(test_library());
         let dir = tempfile::tempdir().unwrap();
         let mut s = shell(dir.path());
-        s.run("project.set_printer printer=elegoo/saturn-4-ultra-16k");
+        s.run("project.set_printer printer=my/test-printer");
         s.run("print.set layer_height_mm=0.1");
         s.run("object.add_cube size=3");
         let goo = dir.path().join("cube.goo");

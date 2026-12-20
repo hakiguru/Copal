@@ -40,17 +40,22 @@ Only orientations that fit your printer are tried. A model that fits no way roun
 scale it down or cut it.
 
 ## What Copal looks at
-Copal tries about 700 directions for "down" — every way the model can be turned, over all three
-axes — and gives each a score from these numbers:
+Copal tries about 500 directions for "down" spread evenly over the sphere, plus the six axis
+directions and the model's own faces, edges and corners, and gives each a score from these numbers:
 
-- the area of the **biggest layer**,
-- the most a layer **grows** over one millimetre of height (a flat face that looks down shows up
-  here),
+- the **pull on the film**: the biggest layer against the area of your plate (a typical plate
+  when the project has no printer), and how fast the layers grow just below it,
 - the **area that hangs over**, with level faces counted in full and faces near the overhang angle
   counted less,
-- how **slender** the model stands: its height against the area it covers on the plate,
+- the **supports it would need**: the free edge that hangs over and the part of the model that
+  touches down first,
+- the **stand**: the area the model covers on the plate against its height,
 - the area of faces that **stand straight up**,
 - the **height**.
+
+The best few are then turned in small steps (4°, 2°, 1°, 0.5°) to find the exact best direction. A
+direction the model itself suggests, such as a corner down, wins when its score is within 1% of
+the best: a clean pose is easier to check by eye than a slightly better odd one.
 
 Then it turns the model around the vertical axis so its long side lies along the long side of the
 plate.
@@ -62,13 +67,12 @@ The same model always gets the same answer. It is a suggestion: turn the model f
 rotate handles if a face you care about ended up on the support side.
 
 ## Tips
-- A flat box such as a suitcase comes out leaning back by about 35° and turned a little to the
-  side, so a corner touches first and no face is level or upright. That is the classic hand-made
-  orientation for resin.
+- A box comes out standing on a corner, so no face is level with the plate or upright. That is
+  the classic hand-made orientation for resin.
 - **Strong** cares most about small layers and may stand a part more upright.
 - Keep the side with fine detail away from the plate: supports go on the side that looks down.
 - A big part still pulls hard. Hollow it ([[Hollowing and drain holes|Hollowing-and-Drain-Holes]])
-  and use the **Heavy** support preset ([[Supports]]).
+  and give it thicker supports ([[Supports]]).
 
 ## From the console or terminal
 ```

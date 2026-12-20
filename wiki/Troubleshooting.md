@@ -7,7 +7,8 @@ One layer pulled harder on the film than the plate and the supports could hold.
 - Hollow big parts and give them drain holes. A hollow without holes sucks itself onto the film.
   The line under **3 · Drain holes** must say the holes open the hollow.
   See [[Hollowing and drain holes|Hollowing-and-Drain-Holes]].
-- Use the **Heavy** support preset with a **Raft** or **Grid** base. See [[Supports]].
+- Use thicker supports (Supports tab: Tip diameter and Diameter) with a **Raft** base.
+  See [[Supports]].
 - Press **Check islands**: no red dots may be left.
 - Use more bottom layers or a longer bottom exposure (Print tab), and level the plate.
 - Lift more slowly (Print tab → lift speed). Cold resin is thick: warm the room.

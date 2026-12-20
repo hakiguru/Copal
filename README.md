@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f07a12?style=flat-square"></a>
-  <a href="https://github.com/hakiguru/Copal/releases"><img alt="Status: 0.1" src="https://img.shields.io/badge/status-0.1%20early-b03a06?style=flat-square"></a>
+  <a href="https://github.com/hakiguru/Copal/releases"><img alt="Status: 0.4" src="https://img.shields.io/badge/status-0.4%20early-b03a06?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-fc9e26?style=flat-square">
   <img alt="Written in Rust" src="https://img.shields.io/badge/made%20with-Rust-702004?style=flat-square">
 </p>
@@ -17,7 +17,7 @@
 ---
 
 > [!NOTE]
-> **Copal 0.3 prepares a model in one click.** Import STL / OBJ / 3MF, press **Prepare for
+> **Copal prepares a model in one click.** Import STL / OBJ / 3MF, press **Prepare for
 > printing**: the model is turned the best way up, hollowed, given drain holes and supports, and
 > checked. Then look through the layers and export an Elegoo `.goo` file. Copal has not been
 > confirmed by a real print yet, so start with a small test part.
@@ -69,18 +69,18 @@ All three share one engine, so a project made in one opens in the others.
 
 ## Features
 
-**Works now (0.3)**
+**Works now (0.4)**
 - **Prepare for printing** in one click: orientation, hollow, drain holes, supports, and a check
 - Auto orientation with four goals: balanced, smallest layers, fewest overhangs, lowest print
-- Auto supports (light / medium / heavy) tied into a lattice of braces, with a raft; supports
-  placed by hand join the ones already there; every support can be selected, resized and deleted
+- Auto supports tied into a lattice of braces, standing on pads joined by bars; supports placed
+  by hand join the ones already there; every support can be selected, resized and deleted
 - Island check, also inside hollows and around drain holes
 - Hollowing with a wall thickness you choose; drain holes placed for you or by click, with a
   check that they really open the hollow
 - Import STL, OBJ and 3MF — button, drag and drop, or terminal
 - Move, rotate and scale with handles (size adjustable), or drag a model over the plate with the mouse
 - Mirror, duplicate, drop to plate, arrange all, exact size in millimetres, snapping with Ctrl
-- Overhang view: faces that need supports turn red
+- Overhang view: faces that need supports turn lilac
 - Fast multithreaded slicing with anti-aliasing to Elegoo `.goo` (16K screens are fine)
 - Bottom and transition layers, two-stage lift and retract, waits
 - Layer-by-layer preview, print time and resin estimate
@@ -121,10 +121,11 @@ The user guide lives in the [wiki](https://github.com/hakiguru/Copal/wiki).
 - [x] **0.3** One-click prepare, auto orientation, supports as a lattice, checked drain holes,
       hotkeys, your own printers
 - [ ] **Next** Calibration, `.ctb`, more printers
-- [ ] **0.4** Polish of the full app: materials, history panel, macros, autosave
+- [x] **0.4** Orientation on all axes, supports only where they are needed, bases under the
+      supports, layer slider, print cost, keys you can change
 - [ ] **0.5** Mesh repair, multi-plate, measuring
 - [ ] **0.6** Blender-style editing, booleans, cut with keys
-- [ ] **0.7** Large printer and resin database, all major file formats
+- [ ] **0.7** All major file formats, a shared collection of printer and resin files
 - [ ] **0.8** GPU slicing, sending to printer over Wi-Fi, advanced calibration
 - [ ] **1.0** Stable release
 
@@ -142,7 +143,8 @@ Switch in **Preferences** (Ctrl+,), in the console with `settings theme=art`, or
 
 Resin settings change with the color, the batch and even the room temperature.
 Copal includes a calibration wizard: print one small test, pick the best chip, and save
-settings made for **your** bottle. Built-in presets are just the starting point.
+settings made for **your** bottle. Copal ships without resin settings: the ones you save are
+the only ones.
 
 ## Install
 
@@ -174,7 +176,9 @@ cargo run --release -p copal-cli -- --help
 **Try the terminal tool:**
 
 ```sh
-copal-cli new part.copal --printer elegoo/saturn-4-ultra-16k --resin anycubic/abs-like-pro-2-grey
+copal-cli presets add printer "Saturn 4 Ultra 16K" brand=Elegoo resolution=15120,6230 \
+  size=211.68,118.37 height=220 format=goo mirror_y=true tsmc=true   # your printer, once
+copal-cli new part.copal --printer my/saturn-4-ultra-16k
 copal-cli import part.copal model.stl
 copal-cli run part.copal object.rotate id=1 x=30
 copal-cli export part.copal -o part.goo   # slice; also saved to the print history
@@ -183,10 +187,18 @@ copal-cli shell part.copal                # interactive, `help` lists everything
 copal part.copal                          # open it in the app
 ```
 
+**Check a printer file.** `tools/goocheck` is a small Go program that reads a `.goo` file on its
+own, without the Rust code that wrote it. It checks the structure, the exposures and the resin
+volume, and with `-islands` that no part of a layer prints in mid-air:
+
+```sh
+go run ./tools/goocheck -islands part.goo
+```
+
 ## Contributing
 
 Ideas, bug reports and printer tests are very welcome. Open an issue.
-If you own a resin printer that is not on the list, your help is gold.
+If you own a resin printer, your printer file and one test print help everyone.
 
 ## License
 
@@ -212,7 +224,9 @@ anything you like, just keep the copyright notice.
 настройки смолы и печати с сохранением своих пресетов, предпросмотр слоёв и история печати с копией
 проекта. В 0.2 появились поддержки, опустошение и дренажные отверстия. В 0.3 модель готовится к
 печати одной кнопкой: автоориентация, полость с отверстиями, поддержки, связанные в решётку, и
-проверка результата.
+проверка результата. В 0.4 автоориентация ставит модель на угол, поддержки ставятся только там,
+где без них не обойтись, а под ними лежит сетка из площадок. Принтеры и смолы в программу не
+входят: их добавляют своими файлами.
 План — в [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 </details>

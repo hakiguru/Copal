@@ -6,16 +6,17 @@
 
 ## Current list
 
-| Brand | Printer | Screen | Format | Status |
-|---|---|---|---|---|
-| Elegoo | Saturn 4 Ultra 16K | 15120 × 6230 px, 211.68 × 118.37 mm | `.goo` | 🧪 main test printer |
-| Elegoo | Saturn 4 Ultra 12K | 11520 × 5120 px, 218.88 × 122.88 mm | `.goo` | 🧪 |
-| Elegoo | Mars 5 Ultra | 8520 × 4320 px, 153.36 × 77.76 mm | `.goo` | 🧪 |
+Copal ships without printers. Every printer is a file you add yourself, and it stays 🧪
+Experimental until someone reports a print sliced by Copal.
 
-Printer data comes from manufacturer specs; every preset file names its source.
-More printers arrive with more file formats: `.ctb` in 0.3, the big database in 0.7.
+| Printer | File |
+|---|---|
+| Elegoo Saturn 4 Ultra 16K | [`contrib/presets/printers/elegoo-saturn-4-ultra-16k.toml`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) in the repository: the project owner's printer, values read from files they printed |
+
+Printer data comes from manufacturer specs; every printer file names its source. Copal writes
+`.goo` files today; more file formats come later, `.ctb` first.
 
 ## Your printer is missing?
-Add it yourself: a printer is a small text file in your printer folder (0.3). See
+Add it yourself: a printer is a small text file in your printer folder. See
 [[Add a printer or resin|Adding-Printers-and-Resins]]. One test print from you can move a
 printer from experimental to stable.

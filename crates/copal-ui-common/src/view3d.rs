@@ -866,7 +866,7 @@ impl Workspace {
             .filter_map(|o| o.world_bounds())
             .map(|b| b.max.z)
             .fold(0.0f32, f32::max);
-        (lh, (top / lh).ceil() as u32)
+        (lh, (top / lh + 0.5).floor() as u32)
     }
 
     /// Height where the layer slider cuts the view, if it does: the middle of the chosen layer,

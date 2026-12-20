@@ -55,3 +55,16 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
+
+  goocheck:
+    name: Go checker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go vet ./...
+        working-directory: tools/goocheck
+      - run: go build ./...
+        working-directory: tools/goocheck

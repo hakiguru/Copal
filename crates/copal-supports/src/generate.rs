@@ -3,20 +3,22 @@
 //! 1. Contact points, most important first:
 //!    - islands, found on test layers: parts of a layer with nothing under them,
 //!    - the lowest vertices of the mesh (the very first things that print),
-//!    - edges: the free rims of overhangs and downward ridges, at even steps,
+//!    - edges: the free rims of overhangs, at even steps,
 //!    - the lowest point of every overhang area,
 //!    - a regular grid over faces that point down more steeply than the overhang angle.
 //!
+//!    An overhang gets a point only where the model itself does not hold it: a ledge that
+//!    has the model within a couple of millimetres below or beside it prints as a bridge.
 //!    Points are spread out with a minimum distance. The lowest 2 mm of a model get denser and
 //!    thicker supports, because the first layers pull hardest on them.
 //! 2. Each point gets a tip cone that comes out of the surface and points down, then a vertical
 //!    body to the plate. When something is in the way, the body bends around it (a knee), and if
 //!    that does not work either, it stands on the model below. Close neighbours share one trunk
 //!    when parenting is on.
-//! 3. Neighbouring supports get cross braces, and the plate feet get a raft.
+//! 3. Neighbouring supports get cross braces, and the feet get a base on the plate.
 
 use copal_mesh::bvh::{Bvh, Hit};
-use copal_presets::SupportSettings;
+use copal_presets::{BaseKind, SupportSettings};
 use glam::{Vec2, Vec3};
 
 use crate::islands::find_islands_in;
@@ -61,6 +63,11 @@ const HEAVY_ZONE: f32 = 2.0;
 const HEAVY_DENSER: f32 = 0.75;
 /// Overhangs closer than this above the model print as a bridge and get no support, mm.
 const SHALLOW: f32 = 2.5;
+/// How far the model beside an overhang holds it: a ledge that small prints as a bridge, mm.
+const BRIDGE: f32 = 1.8;
+/// Ridges between two steep faces need supports only where the print starts, mm above the
+/// lowest point of the model. Higher up they lean on the layers below.
+const START_ZONE: f32 = 4.0;
 /// Supports that stand on the model are at least this long, unless they hold an island, mm.
 const MIN_MODEL_DROP: f32 = 6.0;
 /// At most this many supports join one trunk.
@@ -71,18 +78,17 @@ const MAX_CHILDREN: u8 = 2;
 pub enum Reason {
     /// A part of a layer with nothing under it.
     Island,
-    /// A vertex that is lower than everything around it.
+    /// Where the print starts: the lowest part of the model, which prints in mid-air.
     Minimum,
-    /// The free rim of an overhang, or a ridge that points down.
+    /// The free rim of an overhang.
     Edge,
-    /// The lowest point of an overhang area.
-    AreaLow,
     /// The grid over an overhang.
     Grid,
 }
 
 impl Reason {
-    /// Islands and minima must be supported; the others may be skipped when they can't be routed.
+    /// Islands and the start of the print must be supported; the others may be skipped when
+    /// they can't be routed.
     fn must(self) -> bool {
         matches!(self, Reason::Island | Reason::Minimum)
     }
@@ -99,92 +105,29 @@ pub struct Contact {
 /// What the overhang analysis of a model found. Used by the generator and by `overhangs`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Overhangs {
-    /// Contact points from the mesh (no islands), unsorted and not spread out yet.
+    /// Contact points on the overhangs (no islands, no start of the print), unsorted and not
+    /// spread out yet.
     pub contacts: Vec<Contact>,
     /// Area of all faces that point down more steeply than the overhang angle, mm².
     pub area: f32,
-    /// Separate overhang areas.
-    pub regions: usize,
-    /// Vertices lower than everything around them.
-    pub minima: usize,
-    /// Length of free rims and downward ridges, mm.
-    pub edge_length: f32,
+    /// Length of the free rims of the overhangs, mm.
+    pub rim_length: f32,
 }
 
-/// Vertices closer than this are one vertex.
-const WELD: f32 = 1e-3;
 /// Faces lower than this lie on the plate and need nothing.
 const ON_PLATE: f32 = 0.05;
-/// Overhang areas smaller than this get no point of their own (islands still do).
-const MIN_AREA: f32 = 0.3;
 
-#[derive(Clone, Copy)]
-struct HalfEdge {
-    a: u32,
-    b: u32,
-    face: u32,
-    /// The vertex of the face that is not on the edge.
-    third: u32,
-}
-
-/// Unit direction inside a face, away from the edge `a`–`b` toward the vertex `w`.
-fn away_from_edge(a: Vec3, b: Vec3, w: Vec3) -> Option<Vec3> {
-    let e = (b - a).try_normalize()?;
-    let d = (w - a) - e * (w - a).dot(e);
-    d.try_normalize()
-}
-
-/// Finds overhangs in triangles given in world space.
+/// Finds the overhangs of a model: the faces that point down more steeply than the overhang
+/// angle, with the places for supports on them: along the free rims (an edge with nothing
+/// beside it that holds it) and on a regular grid over the faces.
+///
+/// Nothing here looks at how the triangles are connected, so meshes with open edges or
+/// T-junctions get the same supports as watertight ones.
 ///
 /// `cos_limit` is the cosine of the overhang angle, `spacing` the distance between supports at
 /// this density, `zmin` the lowest point of the model.
-pub fn find_overhangs(tris: &[[Vec3; 3]], cos_limit: f32, spacing: f32, zmin: f32) -> Overhangs {
+pub fn find_overhangs(bvh: &Bvh, cos_limit: f32, spacing: f32, zmin: f32) -> Overhangs {
     let mut out = Overhangs::default();
-    // Weld the triangle soup, so faces know their neighbours.
-    let mut index: std::collections::HashMap<[i32; 3], u32> =
-        std::collections::HashMap::with_capacity(tris.len());
-    let mut verts: Vec<Vec3> = Vec::new();
-    let mut faces: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
-    for t in tris {
-        let mut f = [0u32; 3];
-        for (slot, p) in f.iter_mut().zip(t.iter()) {
-            let key = [
-                (p.x / WELD).round() as i32,
-                (p.y / WELD).round() as i32,
-                (p.z / WELD).round() as i32,
-            ];
-            *slot = *index.entry(key).or_insert_with(|| {
-                verts.push(*p);
-                (verts.len() - 1) as u32
-            });
-        }
-        faces.push(f);
-    }
-    drop(index);
-    let n = faces.len();
-    let point = |i: u32| verts[i as usize];
-
-    // Normals, areas and which faces hang over.
-    let mut normal = vec![Vec3::ZERO; n];
-    let mut area = vec![0f32; n];
-    let mut over = vec![false; n];
-    for (i, f) in faces.iter().enumerate() {
-        if f[0] == f[1] || f[1] == f[2] || f[0] == f[2] {
-            continue;
-        }
-        let (a, b, c) = (point(f[0]), point(f[1]), point(f[2]));
-        let e = (b - a).cross(c - a);
-        let len = e.length();
-        if len < 1e-9 {
-            continue;
-        }
-        normal[i] = e / len;
-        area[i] = len / 2.0;
-        over[i] = -normal[i].z > cos_limit && a.z.max(b.z).max(c.z) > ON_PLATE;
-        if over[i] {
-            out.area += area[i];
-        }
-    }
     let pitch_at = |z: f32| {
         spacing
             * if z - zmin < HEAVY_ZONE {
@@ -193,187 +136,53 @@ pub fn find_overhangs(tris: &[[Vec3; 3]], cos_limit: f32, spacing: f32, zmin: f3
                 1.0
             }
     };
-
-    // Every edge with the faces on it.
-    let mut half: Vec<HalfEdge> = Vec::with_capacity(n * 3);
-    for (i, f) in faces.iter().enumerate() {
-        if area[i] == 0.0 {
+    for t in bvh.triangles() {
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let e = (b - a).cross(c - a);
+        let len = e.length();
+        if len < 1e-9 {
             continue;
         }
+        let n = e / len;
+        if -n.z <= cos_limit || a.z.max(b.z).max(c.z) <= ON_PLATE {
+            continue;
+        }
+        out.area += len / 2.0;
+
+        // The free rim. An edge is free when the surface beside it goes up (or ends) instead
+        // of going on or down: a face that goes on is found by a ray that dips into the solid
+        // just past the edge, a wall that goes down by a point below and beside the edge.
         for k in 0..3 {
-            let (a, b) = (f[k], f[(k + 1) % 3]);
-            half.push(HalfEdge {
-                a: a.min(b),
-                b: a.max(b),
-                face: i as u32,
-                third: f[(k + 2) % 3],
-            });
-        }
-    }
-    half.sort_unstable_by_key(|h| (h.a, h.b));
-
-    let mut not_lowest = vec![false; verts.len()];
-    let mut used = vec![false; verts.len()];
-    // Overhang areas: faces joined over shared edges (union-find).
-    let mut parent: Vec<u32> = (0..n as u32).collect();
-    fn find(parent: &mut [u32], x: u32) -> u32 {
-        let mut r = x;
-        while parent[r as usize] != r {
-            parent[r as usize] = parent[parent[r as usize] as usize];
-            r = parent[r as usize];
-        }
-        r
-    }
-    let sin_limit = (1.0 - cos_limit * cos_limit).max(0.0).sqrt();
-    let mut start = 0;
-    while start < half.len() {
-        let mut end = start + 1;
-        while end < half.len() && half[end].a == half[start].a && half[end].b == half[start].b {
-            end += 1;
-        }
-        let group = &half[start..end];
-        start = end;
-        let (ia, ib) = (group[0].a, group[0].b);
-        let (a, b) = (point(ia), point(ib));
-        used[ia as usize] = true;
-        used[ib as usize] = true;
-        if b.z <= a.z + 1e-4 {
-            not_lowest[ia as usize] = true;
-        }
-        if a.z <= b.z + 1e-4 {
-            not_lowest[ib as usize] = true;
-        }
-        // Edges of open or broken meshes (one face, or more than two) are left alone.
-        if group.len() != 2 {
-            continue;
-        }
-        let (h0, h1) = (group[0], group[1]);
-        let (f0, f1) = (h0.face as usize, h1.face as usize);
-        if over[f0] && over[f1] {
-            let (ra, rb) = (find(&mut parent, h0.face), find(&mut parent, h1.face));
-            if ra != rb {
-                parent[ra as usize] = rb;
-            }
-            continue;
-        }
-        let length = a.distance(b);
-        if length < 1e-6 {
-            continue;
-        }
-        let (Some(d0), Some(d1)) = (
-            away_from_edge(a, b, point(h0.third)),
-            away_from_edge(a, b, point(h1.third)),
-        ) else {
-            continue;
-        };
-        let pitch = pitch_at(a.z.min(b.z));
-        let count = (length / pitch).ceil().max(1.0) as u32;
-        if over[f0] != over[f1] {
-            // The rim of an overhang. It is free unless the face next to it goes down from the
-            // edge (a wall below holds it) or the surface just bends on (a smooth transition).
-            let (fo, inward, other, w_other) = if over[f0] {
-                (f0, d0, f1, point(h1.third))
-            } else {
-                (f1, d1, f0, point(h0.third))
-            };
-            if w_other.z < a.z.min(b.z) - 1e-3 || normal[fo].dot(normal[other]) > 0.7 {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            let length = p.distance(q);
+            if length < 1e-6 {
                 continue;
             }
-            out.edge_length += length;
-            let inset = inward * (0.25 * pitch).min(0.35);
-            for k in 0..count {
-                let t = (k as f32 + 0.5) / count as f32;
+            let outward = ((q - p) / length).cross(n).normalize_or_zero();
+            let mid = (p + q) / 2.0;
+            let start = mid + n * 0.02 + outward * 0.01;
+            let dips = (outward - n).normalize_or_zero();
+            if bvh.raycast(start, dips, 0.0, 0.1).is_some() {
+                continue;
+            }
+            if bvh.winding(mid + outward * 0.1 - n * 0.5) >= 1 {
+                continue;
+            }
+            out.rim_length += length;
+            let pitch = pitch_at(p.z.min(q.z));
+            let count = (length / pitch).ceil().max(1.0) as u32;
+            let inset = -outward * (0.25 * pitch).min(0.35);
+            for i in 0..count {
+                let f = (i as f32 + 0.5) / count as f32;
                 out.contacts.push(Contact {
-                    point: a + (b - a) * t + inset,
-                    normal: normal[fo],
+                    point: p + (q - p) * f + inset,
+                    normal: n,
                     reason: Reason::Edge,
                 });
             }
-        } else {
-            // A ridge that points down: both faces rise from the edge, the edge itself is too
-            // flat to print on its own, and the faces look down.
-            let nn = (normal[f0] + normal[f1]).normalize_or_zero();
-            if d0.z > 0.1 && d1.z > 0.1 && (b.z - a.z).abs() / length < sin_limit && nn.z < -0.05 {
-                out.edge_length += length;
-                for k in 0..count {
-                    let t = (k as f32 + 0.5) / count as f32;
-                    out.contacts.push(Contact {
-                        point: a + (b - a) * t,
-                        normal: nn,
-                        reason: Reason::Edge,
-                    });
-                }
-            }
         }
-    }
-    drop(half);
 
-    // The lowest vertices.
-    let mut vertex_normal = vec![Vec3::ZERO; verts.len()];
-    for (i, f) in faces.iter().enumerate() {
-        for v in f {
-            vertex_normal[*v as usize] += normal[i] * area[i];
-        }
-    }
-    for (v, p) in verts.iter().enumerate() {
-        if !used[v] || not_lowest[v] || p.z <= ON_PLATE {
-            continue;
-        }
-        let nn = vertex_normal[v].normalize_or(Vec3::NEG_Z);
-        if nn.z < 0.0 {
-            out.minima += 1;
-            out.contacts.push(Contact {
-                point: *p,
-                normal: nn,
-                reason: Reason::Minimum,
-            });
-        }
-    }
-
-    // The lowest point of every overhang area.
-    let mut regions: std::collections::HashMap<u32, (f32, Vec3, Vec3)> = Default::default();
-    for (i, f) in faces.iter().enumerate() {
-        if !over[i] {
-            continue;
-        }
-        let root = find(&mut parent, i as u32);
-        let entry = regions
-            .entry(root)
-            .or_insert((0.0, Vec3::splat(f32::INFINITY), Vec3::NEG_Z));
-        entry.0 += area[i];
-        for v in f {
-            let p = point(*v);
-            if p.z < entry.1.z {
-                entry.1 = p;
-                entry.2 = normal[i];
-            }
-        }
-    }
-    out.regions = regions.len();
-    let mut lows: Vec<(f32, Vec3, Vec3)> = regions.into_values().collect();
-    // A fixed order, so the same model always gets the same supports.
-    lows.sort_by(|p, q| {
-        p.1.z
-            .total_cmp(&q.1.z)
-            .then(p.1.x.total_cmp(&q.1.x))
-            .then(p.1.y.total_cmp(&q.1.y))
-    });
-    for (region_area, p, nn) in lows {
-        if region_area >= MIN_AREA {
-            out.contacts.push(Contact {
-                point: p,
-                normal: nn,
-                reason: Reason::AreaLow,
-            });
-        }
-    }
-
-    // A regular grid over the overhangs: rows shifted by half a step, like a honeycomb.
-    for (i, f) in faces.iter().enumerate() {
-        if !over[i] {
-            continue;
-        }
-        let (a, b, c) = (point(f[0]), point(f[1]), point(f[2]));
+        // A regular grid over the face: rows shifted by half a step, like a honeycomb.
         let det = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
         if det.abs() < 1e-9 {
             continue;
@@ -398,8 +207,45 @@ pub fn find_overhangs(tris: &[[Vec3; 3]], cos_limit: f32, spacing: f32, zmin: f3
                 }
                 out.contacts.push(Contact {
                     point: a * u + b * v + c * w,
-                    normal: normal[i],
+                    normal: n,
                     reason: Reason::Grid,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Where the print starts: points on the lowest part of the model, which prints in mid-air
+/// and has to be held from the first layer. They are found by looking up at the model from
+/// below on a grid, so nothing depends on the mesh being watertight.
+fn find_start(
+    target: &Target,
+    router: &Router,
+    spacing: f32,
+    zmin: f32,
+    lo: Vec3,
+    hi: Vec3,
+) -> Vec<Contact> {
+    let mut out = Vec::new();
+    let pitch = spacing * HEAVY_DENSER;
+    let row = pitch * 0.866_025_4;
+    let (j0, j1) = ((lo.y / row).floor() as i64, (hi.y / row).ceil() as i64);
+    for j in j0..=j1 {
+        let y = j as f32 * row;
+        let shift = if j & 1 == 1 { 0.5 * pitch } else { 0.0 };
+        let i0 = ((lo.x - shift) / pitch).floor() as i64;
+        let i1 = ((hi.x - shift) / pitch).ceil() as i64;
+        for i in i0..=i1 {
+            let origin = Vec3::new(i as f32 * pitch + shift, y, zmin - 0.1);
+            let Some(hit) = router.raycast(origin, Vec3::Z, 0.0, START_ZONE + 0.1) else {
+                continue;
+            };
+            if hit.normal.z < 0.05 && hit.point.z > ON_PLATE && !target.avoids(hit.point) {
+                out.push(Contact {
+                    point: hit.point,
+                    normal: hit.normal,
+                    reason: Reason::Minimum,
                 });
             }
         }
@@ -484,6 +330,37 @@ impl Router<'_> {
             (Some(a), Some(b)) => Some(if b.t < a.t { b } else { a }),
             (a, b) => a.or(b),
         }
+    }
+
+    /// Does the model itself hold the overhang at `p` (surface normal `n`)? It does when
+    /// something solid lies right below the point (a floor under a ledge) or beside it in the
+    /// open half-space under the surface (the wall a ledge sticks out of). Such an overhang
+    /// prints as a short bridge and needs no support.
+    fn held(&self, p: Vec3, n: Vec3) -> bool {
+        // Two starts a hair apart, so a point that lies exactly in the plane of a wall
+        // beside it is tested from the open side as well. The step is taken along the
+        // surface, so both starts stay the same distance above it.
+        for off in [Vec3::new(0.037, 0.041, 0.0), Vec3::new(-0.037, -0.041, 0.0)] {
+            let start = p + n * 0.03 + (off - n * off.dot(n));
+            if self.raycast(start, Vec3::NEG_Z, 0.02, SHALLOW).is_some() {
+                return true;
+            }
+            for tilt in [30.0f32, 50.0, 70.0, 85.0] {
+                let (s, c) = (tilt.to_radians().sin(), tilt.to_radians().cos());
+                for k in 0..8 {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    let d = Vec3::new(a.cos() * s, a.sin() * s, -c);
+                    // A ray that goes into the surface would hit it at once.
+                    if d.dot(n) < 0.0 {
+                        continue;
+                    }
+                    if self.raycast(start, d, 0.02, BRIDGE).is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Is the straight segment from `a` to `b` free, with `clearance` around it?
@@ -774,8 +651,9 @@ pub fn generate_for(
         }
     }
     set.base = s.base;
-    if s.raft {
-        // A placeholder outline so base_top() counts the raft while routing.
+    if s.raft && s.base == BaseKind::Raft {
+        // A placeholder outline so base_top() counts the raft while routing. The other bases
+        // keep the feet on the plate itself.
         set.raft = vec![Vec2::ZERO; 3];
     }
     let router = target.router(s, set.base_top());
@@ -786,7 +664,7 @@ pub fn generate_for(
     let spacing = spacing_for(s);
 
     // 1. Contact points.
-    let mut cands: Vec<Contact> = Vec::new();
+    let mut cands: Vec<Contact> = find_start(target, &router, spacing, zmin, lo, hi);
     if s.support_islands || mode == Mode::Islands {
         // Big models are tested on a coarser grid, so the search stays quick.
         let size = hi - lo;
@@ -806,15 +684,16 @@ pub fn generate_for(
     }
     if mode == Mode::Auto {
         let cos_limit = s.overhang_angle_deg.to_radians().cos();
-        let found = find_overhangs(bvh.triangles(), cos_limit, spacing, zmin).contacts;
+        let found = find_overhangs(bvh, cos_limit, spacing, zmin).contacts;
         cands.extend(found.into_iter().filter(|c| {
             // Models are often made of parts that overlap. The underside of a part that is
             // buried in another one is not a surface: a support there would only poke out of
             // the model as a stub somewhere above.
             bvh.winding(c.point + c.normal * 0.05) < 1
-                // The roof of a narrow slot or groove prints as a short bridge. A support there
-                // would stand on the model and leave a stub that is hard to cut off.
-                && router.raycast(c.point, Vec3::NEG_Z, 0.05, SHALLOW).is_none()
+                // Only what may fail to print: an overhang the model itself holds (a floor
+                // right under it, the wall it sticks out of) prints as a short bridge, and a
+                // support there would stand on the model and leave a stub that is hard to cut off.
+                && !router.held(c.point, c.normal)
         }));
     }
     // The most important first, then from the bottom up: low points matter most.
@@ -838,34 +717,40 @@ pub fn generate_for(
         let heavy = c.point.z - zmin < HEAVY_ZONE;
         let local = spacing * if heavy { HEAVY_DENSER } else { 1.0 };
         let min_dist = match c.reason {
-            // Separate islands need their own supports, however close they are.
-            Reason::Island => 0.35,
+            // Every island needs a support of its own; two that almost touch share one.
+            Reason::Island => 0.6,
             // Rough surfaces have many tiny low points; one support holds a group of them.
-            Reason::Minimum => 0.5 * local,
-            Reason::Edge | Reason::AreaLow => 0.7 * local,
-            Reason::Grid => 0.6 * local,
+            Reason::Minimum | Reason::Edge => 0.8 * local,
+            Reason::Grid => 0.75 * local,
         };
         if grid.near(c.point, min_dist) || target.avoids(c.point) {
             continue;
         }
-        let (tip_d, dia) = if heavy {
-            (s.tip_diameter_mm * 1.15, s.diameter_mm * 1.25)
-        } else {
-            (s.tip_diameter_mm, s.diameter_mm)
-        };
+        // Supports are made as large as their job needs, never thinner than the setting:
+        // the first layers of an island must stick to the tip, and the lowest part of a model
+        // pulls hardest on its supports.
+        let (mut tip_d, mut dia) = (s.tip_diameter_mm, s.diameter_mm);
+        if c.reason == Reason::Island {
+            tip_d *= 1.3;
+        }
+        if heavy {
+            tip_d *= 1.15;
+            dia *= 1.25;
+        }
         let mut found = router
             .route(c.point, c.normal, dia, s.tip_length_mm)
             .map(|r| (r, tip_d, dia));
         if found.is_none() && c.reason.must() {
-            // A tight spot: try a short, thin support before giving up on an island.
+            // A tight spot: a shorter tip cone, but a support of the full size. A thin one
+            // would snap and leave debris in the resin.
             found = router
-                .route(c.point, c.normal, dia * 0.7, s.tip_length_mm * 0.5)
-                .map(|r| (r, tip_d * 0.85, dia * 0.7));
+                .route(c.point, c.normal, dia, s.tip_length_mm * 0.5)
+                .map(|r| (r, tip_d, dia));
         }
         if found.is_none() && c.reason.must() {
             found = router
                 .strut(c.point, c.normal, s.tip_length_mm * 0.5)
-                .map(|r| (r, tip_d * 0.85, dia * 0.7));
+                .map(|r| (r, tip_d, dia));
         }
         let Some((mut route, tip_d, mut dia)) = found else {
             continue;
@@ -1110,7 +995,7 @@ pub fn add_manual_for(
     }
     let raft_wanted = s.raft;
     set.base = s.base;
-    if raft_wanted && !set.has_base() {
+    if raft_wanted && s.base == BaseKind::Raft && !set.has_base() {
         set.raft = vec![Vec2::ZERO; 3];
     }
     let router = target.router(s, set.base_top());
@@ -1219,9 +1104,63 @@ mod tests {
         )
     }
 
+    /// A wall (5 mm thick, 22 mm tall) with a level plate (20 mm long, 2 mm thick) sticking
+    /// out of it, as one welded mesh. The wall stands on z = 0, the plate is at z = 20..22.
+    fn l_shape() -> Mesh {
+        let profile: [(f32, f32); 7] = [
+            (0.0, 0.0),
+            (5.0, 0.0),
+            (5.0, 20.0),
+            (25.0, 20.0),
+            (25.0, 22.0),
+            (5.0, 22.0),
+            (0.0, 22.0),
+        ];
+        let mut m = Mesh::default();
+        for y in [-10.0f32, 10.0] {
+            for (x, z) in profile {
+                m.positions.push(Vec3::new(x, y, z));
+            }
+        }
+        let n = profile.len() as u32;
+        let mut tris = Vec::new();
+        for i in 0..n {
+            let (a, b) = (i, (i + 1) % n);
+            tris.push([a, b, n + b]);
+            tris.push([a, n + b, n + a]);
+        }
+        // The caps: the wall and the plate are two convex pieces.
+        for base in [0, n] {
+            for [a, b, c] in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
+                tris.push([base + a, base + b, base + c]);
+            }
+        }
+        let inside = |p: Vec3| {
+            p.y.abs() <= 10.0
+                && ((0.0..=5.0).contains(&p.x) && (0.0..=22.0).contains(&p.z)
+                    || (5.0..=25.0).contains(&p.x) && (20.0..=22.0).contains(&p.z))
+        };
+        for t in tris {
+            let (a, b, c) = (
+                m.positions[t[0] as usize],
+                m.positions[t[1] as usize],
+                m.positions[t[2] as usize],
+            );
+            let nrm = (b - a).cross(c - a).normalize_or_zero();
+            let c = (a + b + c) / 3.0;
+            m.triangles.push(if inside(c + nrm * 0.01) {
+                [t[0], t[2], t[1]]
+            } else {
+                t
+            });
+        }
+        assert!(m.volume() > 0.0);
+        m
+    }
+
     #[test]
     fn tilted_cube_is_held_from_below() {
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         let (bvh, pos) = tilted_cube(5.0 + s.raft_thickness_mm);
         let set = generate(&bvh, pos, &s, Mode::Auto, None);
         eprintln!(
@@ -1259,15 +1198,30 @@ mod tests {
             );
         }
         assert!(!set.braces.is_empty());
-        assert!(set.raft.len() >= 3);
+        // The feet are tied into one piece by a lattice on the plate.
+        assert!(set.raft.is_empty() && set.pads.is_empty());
+        assert!(set.bars.len() >= 5, "{} bars", set.bars.len());
         let mesh = build_mesh(&set, pos);
         assert!(mesh.mesh.volume() > 0.0);
         assert_eq!(mesh.ranges.len(), set.supports.len());
     }
 
     #[test]
+    fn a_raft_base_is_still_there_when_asked_for() {
+        let s = SupportSettings {
+            base: BaseKind::Raft,
+            ..SupportSettings::default()
+        };
+        let (bvh, pos) = tilted_cube(5.0 + s.raft_thickness_mm);
+        let set = generate(&bvh, pos, &s, Mode::Auto, None);
+        assert!(set.raft.len() >= 3 && set.bars.is_empty());
+        // The feet stand on the raft, not on the plate.
+        assert!(set.base_top() > s.raft_thickness_mm);
+    }
+
+    #[test]
     fn no_stubs_from_buried_parts_or_narrow_grooves() {
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         let lift = 5.0 + s.raft_thickness_mm;
         // A slab, a block sunk into its top (its underside is buried), and a lid that hangs
         // 1 mm over the slab (a groove under it).
@@ -1307,18 +1261,88 @@ mod tests {
     }
 
     #[test]
+    fn a_ledge_the_model_holds_gets_no_support() {
+        // A wall with a level plate sticking out of it, 5 mm above the plate. The underside
+        // of the plate is a real overhang, but the strip next to the wall prints as a bridge.
+        let m = l_shape();
+        let pos = Vec3::ZERO;
+        let bvh = Bvh::from_mesh(&m, &Mat4::IDENTITY);
+        let s = SupportSettings::default();
+        let set = generate(&bvh, pos, &s, Mode::Auto, None);
+        assert!(
+            set.supports.len() >= 10,
+            "only {} supports",
+            set.supports.len()
+        );
+        for sp in &set.supports {
+            let tip = sp.tip + pos;
+            // The wall's face is at x = 5; nothing closer than the bridge length.
+            assert!(
+                tip.x > 5.0 + BRIDGE - 0.05,
+                "a support right at the wall: {tip}"
+            );
+            // Only the underside of the plate hangs over (the wall stands on the plate).
+            assert!(
+                (tip.z - 20.0).abs() < 0.05 && (5.0..=25.0).contains(&tip.x),
+                "{tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_walls_of_an_engraved_groove_get_no_support() {
+        // A slab with a 2 mm wide, 1 mm deep groove across its top, stood up steeply. The
+        // groove wall that looks down is an overhang by its angle, but its lower edge sits on
+        // the floor of the groove: it prints, and a support there would only leave a stub.
+        let mut m = Mesh::cuboid(Vec3::new(30.0, 30.0, 9.0));
+        for (y0, y1) in [(0.0, 14.0), (16.0, 30.0)] {
+            let mut top = Mesh::cuboid(Vec3::new(30.0, y1 - y0, 1.0));
+            for p in &mut top.positions {
+                *p += Vec3::new(0.0, y0, 9.0);
+            }
+            m.append(&top);
+        }
+        let rot = Quat::from_euler(EulerRot::XYZ, 55f32.to_radians(), 0.0, 0.0);
+        let mat = Mat4::from_quat(rot);
+        let b = Bvh::from_mesh(&m, &mat);
+        let pos = Vec3::new(0.0, 0.0, 5.0 - b.bounds().unwrap().0.z);
+        let bvh = Bvh::from_mesh(&m, &(Mat4::from_translation(pos) * mat));
+        let s = SupportSettings::default();
+        let set = generate(&bvh, pos, &s, Mode::Auto, None);
+        let found = find_overhangs(&bvh, 45f32.to_radians().cos(), 3.0, pos.z);
+        // The groove wall is among the overhangs the analysis finds…
+        let wall = Vec3::new(
+            0.0,
+            -(55f32.to_radians()).cos(),
+            -(55f32.to_radians()).sin(),
+        );
+        assert!(
+            found.contacts.iter().any(|c| c.normal.dot(wall) > 0.99),
+            "the groove wall is not an overhang"
+        );
+        // …and the big face with the same direction is held from below.
+        assert!(
+            set.supports.len() >= 10,
+            "only {} supports",
+            set.supports.len()
+        );
+        for sp in &set.supports {
+            // Back to the model's own coordinates.
+            let local = rot.inverse() * (sp.tip + pos - pos);
+            let on_wall = (local.y - 14.0).abs() < 0.02 && (8.9..=10.1).contains(&local.z);
+            assert!(!on_wall, "a support on the groove wall at {local}");
+        }
+    }
+
+    #[test]
     fn overhang_analysis_of_the_tilted_cube() {
         let (bvh, _) = tilted_cube(6.0);
         let zmin = bvh.bounds().unwrap().0.z;
-        let o = find_overhangs(bvh.triangles(), 45f32.to_radians().cos(), 3.0, zmin);
+        let o = find_overhangs(&bvh, 45f32.to_radians().cos(), 3.0, zmin);
         // Only the bottom face hangs over: one 20 × 20 mm area with four free rims.
         assert!((o.area - 400.0).abs() < 1.0, "{}", o.area);
-        assert_eq!(o.regions, 1);
-        assert_eq!(o.minima, 1, "the lowest corner");
-        assert!((o.edge_length - 80.0).abs() < 0.5, "{}", o.edge_length);
+        assert!((o.rim_length - 80.0).abs() < 0.5, "{}", o.rim_length);
         let count = |r: Reason| o.contacts.iter().filter(|c| c.reason == r).count();
-        assert_eq!(count(Reason::Minimum), 1);
-        assert_eq!(count(Reason::AreaLow), 1);
         let (edge, grid) = (count(Reason::Edge), count(Reason::Grid));
         assert!((28..=36).contains(&edge), "{edge} edge points");
         assert!((60..=85).contains(&grid), "{grid} grid points");
@@ -1336,16 +1360,28 @@ mod tests {
         let mut ball = Mesh::default();
         crate::geometry::sphere(&mut ball, Vec3::new(0.0, 0.0, 16.0), 10.0, 24, 32);
         let bvh = Bvh::from_mesh(&ball, &Mat4::IDENTITY);
-        let o = find_overhangs(bvh.triangles(), 45f32.to_radians().cos(), 3.0, 6.0);
-        assert_eq!(o.minima, 1);
-        assert_eq!(o.regions, 1);
-        assert!(o.edge_length < 1.0, "{}", o.edge_length);
+        let o = find_overhangs(&bvh, 45f32.to_radians().cos(), 3.0, 6.0);
+        assert!(o.rim_length < 1.0, "{}", o.rim_length);
         assert!(o.contacts.iter().any(|c| c.reason == Reason::Grid));
+
+        // A plate sticking out of a wall: three rims are free, the one along the wall is held.
+        let bvh = Bvh::from_mesh(&l_shape(), &Mat4::IDENTITY);
+        let o = find_overhangs(&bvh, 45f32.to_radians().cos(), 3.0, 0.0);
+        assert!((o.area - 400.0).abs() < 1.0, "{}", o.area);
+        // 20 mm at the end and 20 mm on each side.
+        assert!((o.rim_length - 60.0).abs() < 0.5, "{}", o.rim_length);
+        let rims = o.contacts.iter().filter(|c| c.reason == Reason::Edge);
+        assert!(rims.clone().count() >= 15, "{}", rims.clone().count());
+        assert!(
+            rims.clone().all(|c| c.point.x > 6.0),
+            "{:?}",
+            rims.collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn close_supports_share_a_trunk_when_parenting_is_on() {
-        let mut s = SupportSettings::medium();
+        let mut s = SupportSettings::default();
         let (bvh, pos) = tilted_cube(8.0 + s.raft_thickness_mm);
         s.auto_parent = false;
         let alone = generate(&bvh, pos, &s, Mode::Auto, None);
@@ -1375,7 +1411,7 @@ mod tests {
 
     #[test]
     fn islands_mode_supports_only_islands() {
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         let (bvh, pos) = tilted_cube(6.0);
         let auto = generate(&bvh, pos, &s, Mode::Auto, None);
         let islands = generate(&bvh, pos, &s, Mode::Islands, None);
@@ -1401,7 +1437,7 @@ mod tests {
 
     #[test]
     fn supports_are_tied_into_one_lattice() {
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         // High enough that every trunk has room for braces.
         let (bvh, pos) = tilted_cube(20.0);
         let set = generate(&bvh, pos, &s, Mode::Auto, None);
@@ -1444,7 +1480,7 @@ mod tests {
 
     #[test]
     fn a_manual_support_joins_what_is_there_and_is_kept_on_regenerate() {
-        let mut s = SupportSettings::medium();
+        let mut s = SupportSettings::default();
         let (bvh, pos) = tilted_cube(20.0);
         let mut set = generate(&bvh, pos, &s, Mode::Auto, None);
         // A point on the underside right next to a trunk: the new support becomes its branch.
@@ -1515,7 +1551,7 @@ mod tests {
             }
             m
         };
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         let lift = 5.0 + s.raft_thickness_mm;
         let pos = Vec3::new(0.0, 0.0, lift);
         let at = Mat4::from_translation(pos);
@@ -1563,7 +1599,7 @@ mod tests {
 
     #[test]
     fn supports_keep_away_from_drain_holes() {
-        let s = SupportSettings::medium();
+        let s = SupportSettings::default();
         let (bvh, pos) = tilted_cube(8.0);
         let free = generate(&bvh, pos, &s, Mode::Auto, None);
         // A hole right where a support stands.

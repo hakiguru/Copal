@@ -28,7 +28,7 @@ So Copal treats calibration as a first-class feature, not a hidden tool.
 - **Bottom exposure test** for plate adhesion (separate small test).
 - **Re-check reminder:** when a new bottle or batch is used, suggest a quick re-test.
 - **Share results** (opt-in): export a preset file to send as a GitHub issue / PR, so the
-  community database grows from real prints.
+  shared collection of printer and resin files grows from real prints.
 - **Temperature note:** save room temperature with each test. Later we can suggest corrections
   when it gets colder or warmer (research item).
 

@@ -366,7 +366,7 @@ static REGISTRY: &[CommandInfo] = &[
     },
     CommandInfo {
         name: "supports.base",
-        summary: "Rebuild the base under an object's supports from the settings: raft, pads or grid (supports.set base=…, raft=true|false).",
+        summary: "Rebuild the base under an object's supports from the settings: raft or pads (grid is the old name of pads; supports.set base=…, raft=true|false).",
         usage: "supports.base id=<id>",
         build: crate::prepare::build_supports_base,
     },
@@ -390,7 +390,7 @@ static REGISTRY: &[CommandInfo] = &[
     },
     CommandInfo {
         name: "supports.set",
-        summary: "Change support settings (tips, thickness, overhang angle, bracing, raft).",
+        summary: "Change support settings (tips, thickness, overhang angle, bracing, base).",
         usage: "supports.set <setting>=<value> … (run `settings supports` to see them)",
         build: |a| SetSettings::build(Section::Supports, a),
     },

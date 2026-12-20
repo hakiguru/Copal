@@ -1,12 +1,17 @@
 //! Automatic orientation: which way up a model prints best.
 //!
-//! A resin print fails when a layer pulls harder on the film than the supports and the plate can
-//! hold. So a good orientation keeps every layer small, lets layers grow slowly (no big flat
-//! face that appears at once), and leaves little that hangs over. We try many directions for
-//! "down" and score each one with numbers that are cheap to get:
+//! A resin print fails when a layer pulls harder on the film than the supports and the plate
+//! can hold. So a good orientation needs few supports, keeps every layer small, is not too
+//! tall and does not stand on a narrow base. We try many directions for "down" and score each
+//! one with numbers that are cheap to get:
 //!
-//! - the model as a coarse voxel grid gives the area of every layer for any direction,
+//! - the model as a coarse voxel grid gives the area of every layer for any direction and the
+//!   shadow on the plate,
 //! - the faces, grouped by direction, give the area that hangs over.
+//!
+//! The directions tried are spread evenly over the sphere and the model's own: its largest
+//! faces, the edges between them and the corners. A boxy model then lands on a clean angle
+//! instead of a hair off it. The best few are refined step by step.
 
 use copal_slice::{Raster, Slicer};
 use glam::{Quat, Vec2, Vec3};
@@ -15,7 +20,7 @@ use rayon::prelude::*;
 /// What matters most when choosing an orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Goal {
-    /// Small layers, slow growth, few supports, not too tall.
+    /// Few supports, small layers, not too tall.
     #[default]
     Balanced,
     /// The smallest layers: the least pull on the film and the plate.
@@ -48,13 +53,13 @@ impl Goal {
         }
     }
 
-    /// Weights of (biggest layer, growth, overhang, height, slenderness).
-    fn weights(self) -> [f32; 5] {
+    /// Weights of (supports, layer area, height, narrow base).
+    fn weights(self) -> [f32; 4] {
         match self {
-            Goal::Balanced => [1.0, 1.0, 6.0, 0.4, LEVER],
-            Goal::Strong => [1.5, 1.5, 1.0, 0.0, LEVER],
-            Goal::FewSupports => [0.3, 0.5, 9.0, 0.2, LEVER],
-            Goal::Fast => [0.4, 0.5, 2.0, 3.0, LEVER],
+            Goal::Balanced => [25.0, 4.0, 0.6, 0.8],
+            Goal::Strong => [8.0, 10.0, 0.2, 0.6],
+            Goal::FewSupports => [40.0, 2.0, 0.3, 0.6],
+            Goal::Fast => [8.0, 2.0, 6.0, 0.6],
         }
     }
 }
@@ -69,15 +74,14 @@ pub struct OrientStats {
     /// The most a layer grows over one millimetre of height, mm². A flat face that looks down
     /// shows up here.
     pub growth: f32,
-    /// Area that hangs over more than the overhang angle, mm².
+    /// Area of all faces that point down more steeply than the overhang angle, mm².
     pub overhang_area: f32,
     /// The overhang area with flatter faces counted more: they need the most supports and show
     /// the most marks. Level faces count in full, faces at the overhang angle a quarter.
     pub support_load: f32,
     /// Area the model covers on the plate seen from above, mm². The supports stand on it.
     pub footprint: f32,
-    /// Area of faces that stand straight up, mm². Their lower edges are level lines that appear
-    /// in one layer and need a row of supports; a model tilted on two axes has none.
+    /// Area of faces that stand straight up, mm².
     pub upright_area: f32,
 }
 
@@ -89,11 +93,14 @@ impl OrientStats {
     }
 }
 
-/// Weight of faces that stand straight up.
-const UPRIGHT_WEIGHT: f32 = 6.0;
+/// Up to this angle from straight up a face counts as upright.
+const UPRIGHT: f32 = 0.208;
 
-/// Weight of slenderness: the same for every goal, a model that falls off prints nothing.
-const LEVER: f32 = 1.2;
+/// Voxels along the longest side of the model.
+const GRID: f32 = 44.0;
+
+/// Plate area used when no printer is given, mm².
+const TYPICAL_PLATE: f32 = 218.88 * 122.88;
 
 /// A way to turn the model.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,6 +119,8 @@ pub struct Analyzer {
     /// The voxels that print: all of them, or only the walls of a hollow.
     walls: Vec<Vec3>,
     voxel: f32,
+    /// The middle of the model.
+    center: Vec3,
     /// Faces grouped by direction: (unit normal, area).
     normals: Vec<(Vec3, f32)>,
     surface: f32,
@@ -181,8 +190,12 @@ fn shell_depth(layers: &[Vec<bool>], nx: usize, ny: usize, wall: f32, v: f32) ->
         .collect()
 }
 
-/// Voxels along the longest side of the model.
-const GRID: f32 = 44.0;
+/// Two directions perpendicular to `d` and to each other.
+fn basis(d: Vec3) -> (Vec3, Vec3) {
+    let u = if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = (u - d * u.dot(d)).normalize_or_zero();
+    (u, d.cross(u).normalize_or_zero())
+}
 
 impl Analyzer {
     /// `tris` is the model at its real size. `cos_limit` is the cosine of the overhang angle.
@@ -280,6 +293,7 @@ impl Analyzer {
             voxels,
             walls,
             voxel: v,
+            center,
             normals,
             surface,
             cos_limit,
@@ -316,14 +330,12 @@ impl Analyzer {
             growth = growth.max((area[k] - before) * (1.0 / (step as f32 * v)).min(1.0));
         }
         let (mut overhang_area, mut support_load) = (0.0, 0.0);
-        // Faces a little steeper than the overhang angle (up to 15°) still count a bit: they
+        // Faces a little steeper than the overhang angle (up to 10°) still count a bit: they
         // print without supports only just, and a model balanced on them is not held well.
-        let soft = (self.cos_limit.clamp(-1.0, 1.0).acos() + 15f32.to_radians())
+        let soft = (self.cos_limit.clamp(-1.0, 1.0).acos() + 10f32.to_radians())
             .min(std::f32::consts::FRAC_PI_2)
             .cos();
         let mut upright_area = 0.0;
-        // Up to 12° from straight up.
-        const UPRIGHT: f32 = 0.208;
         for (n, a) in &self.normals {
             let c = n.dot(down);
             if c.abs() < UPRIGHT {
@@ -352,24 +364,54 @@ impl Analyzer {
     fn footprint(&self, down: Vec3) -> f32 {
         let tilt = Quat::from_rotation_arc(down, Vec3::NEG_Z);
         let v = self.voxel;
-        let pts: Vec<Vec2> = self
-            .voxels
-            .iter()
-            .map(|p| (tilt * *p).truncate() / v)
-            .collect();
         let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-        for p in &pts {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
+        for p in &self.voxels {
+            let q = (tilt * (*p - self.center)).truncate();
+            lo = lo.min(q);
+            hi = hi.max(q);
         }
-        let w = (hi.x - lo.x) as usize + 1;
-        let h = (hi.y - lo.y) as usize + 1;
+        let w = ((hi.x - lo.x) / v) as usize + 1;
+        let h = ((hi.y - lo.y) / v) as usize + 1;
         let mut cells = vec![false; w * h];
-        for p in &pts {
-            let (c, r) = ((p.x - lo.x) as usize, (p.y - lo.y) as usize);
+        for p in &self.voxels {
+            let q = (tilt * (*p - self.center)).truncate();
+            let (c, r) = (((q.x - lo.x) / v) as usize, ((q.y - lo.y) / v) as usize);
             cells[r.min(h - 1) * w + c.min(w - 1)] = true;
         }
         cells.iter().filter(|c| **c).count() as f32 * v * v
+    }
+
+    /// The model's own directions: its largest faces, the edges between them and the corners
+    /// (both ways round). A boxy model prints best on one of these.
+    fn own_directions(&self) -> Vec<Vec3> {
+        let mut top: Vec<(Vec3, f32)> = self.normals.to_vec();
+        top.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then(a.0.x.total_cmp(&b.0.x))
+                .then(a.0.y.total_cmp(&b.0.y))
+                .then(a.0.z.total_cmp(&b.0.z))
+        });
+        top.retain(|(_, a)| *a >= 0.01 * self.surface);
+        top.truncate(8);
+        let mut own = Vec::new();
+        let mut add = |d: Vec3| {
+            if d != Vec3::ZERO {
+                own.push(d);
+                own.push(-d);
+            }
+        };
+        for (n, _) in &top {
+            add(*n);
+        }
+        for i in 0..top.len() {
+            for j in i + 1..top.len() {
+                add((top[i].0 + top[j].0).normalize_or_zero());
+                for k in j + 1..top.len() {
+                    add((top[i].0 + top[j].0 + top[k].0).normalize_or_zero());
+                }
+            }
+        }
+        own
     }
 
     /// The best way to turn the model for `goal`.
@@ -377,8 +419,8 @@ impl Analyzer {
     /// With `volume` (the printer's build volume), orientations that do not fit are left out and
     /// the model is turned so its long side lies along the long side of the plate.
     pub fn best(&self, goal: Goal, volume: Option<Vec3>) -> Option<Oriented> {
-        // Directions spread evenly over the sphere, plus the six axes.
-        const N: usize = 700;
+        // Directions spread evenly over the sphere, the six axes, and the model's own.
+        const N: usize = 500;
         let mut dirs: Vec<Vec3> = (0..N)
             .map(|i| {
                 let z = 1.0 - 2.0 * (i as f32 + 0.5) / N as f32;
@@ -395,35 +437,60 @@ impl Analyzer {
             Vec3::NEG_Y,
             Vec3::NEG_Z,
         ]);
+        let own = self.own_directions();
+        dirs.extend(own.iter().copied());
         let all: Vec<(Vec3, OrientStats)> = dirs.par_iter().map(|d| (*d, self.stats(*d))).collect();
-        let min_peak = all
-            .iter()
-            .map(|(_, s)| s.peak_area)
-            .fold(f32::INFINITY, f32::min)
-            .max(1e-6);
         let max_height = all
             .iter()
             .map(|(_, s)| s.height)
             .fold(0.0, f32::max)
             .max(1e-6);
-        let min_lever = all
-            .iter()
-            .map(|(_, s)| s.slenderness())
-            .fold(f32::INFINITY, f32::min)
-            .max(1e-6);
-        let w = goal.weights();
-        let score = |s: &OrientStats| {
-            w[0] * s.peak_area / min_peak
-                + w[1] * s.growth / min_peak
-                + w[2] * s.support_load / self.surface.max(1e-6)
-                + w[3] * s.height / max_height
-                + w[4] * s.slenderness() / min_lever
-                + UPRIGHT_WEIGHT * s.upright_area / self.surface.max(1e-6)
+        let scorer = Scorer {
+            w: goal.weights(),
+            surface: self.surface,
+            // Without a printer, a typical 8K plate (the same the document falls back to).
+            plate: volume.map(|v| v.x * v.y).unwrap_or(TYPICAL_PLATE).max(1e-6),
+            max_height,
         };
-        let mut ranked: Vec<(f32, Vec3, OrientStats)> =
-            all.into_iter().map(|(d, s)| (score(&s), d, s)).collect();
-        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (score, down, stats) in ranked {
+        let by_dir = |a: &Vec3, b: &Vec3| {
+            a.x.total_cmp(&b.x)
+                .then(a.y.total_cmp(&b.y))
+                .then(a.z.total_cmp(&b.z))
+        };
+        let mut ranked: Vec<(f32, Vec3, OrientStats)> = all
+            .into_iter()
+            .map(|(d, s)| (scorer.score(&s), d, s))
+            .collect();
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(by_dir(&a.1, &b.1)));
+
+        // The best few, far apart from each other, are refined step by step.
+        let mut seeds: Vec<(f32, Vec3, OrientStats)> = Vec::new();
+        for r in &ranked {
+            if seeds.len() >= 6 {
+                break;
+            }
+            if seeds.iter().all(|s| s.1.dot(r.1) < 0.99) {
+                seeds.push(*r);
+            }
+        }
+        let mut order: Vec<(f32, Vec3, OrientStats)> = seeds
+            .into_par_iter()
+            .map(|s| self.refine(&scorer, s))
+            .collect();
+        order.extend(ranked.iter().copied());
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(by_dir(&a.1, &b.1)));
+        // A direction of the model itself wins when it is as good as the refined one: the
+        // model then stands on a face, an edge or a corner, at clean angles.
+        let best_score = order[0].0;
+        if let Some(clean) = own
+            .iter()
+            .map(|d| (scorer.score(&self.stats(*d)), *d))
+            .filter(|(s, _)| *s <= best_score * 1.01 + 1e-4)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(by_dir(&a.1, &b.1)))
+        {
+            order.insert(0, (clean.0, clean.1, self.stats(clean.1)));
+        }
+        for (score, down, stats) in order {
             let tilt = Quat::from_rotation_arc(down, Vec3::NEG_Z);
             if let Some(v) = volume
                 && stats.height > v.z
@@ -442,6 +509,34 @@ impl Analyzer {
         None
     }
 
+    /// Looks for a better direction next to `start`, in steps that get smaller.
+    fn refine(&self, scorer: &Scorer, start: (f32, Vec3, OrientStats)) -> (f32, Vec3, OrientStats) {
+        let (mut best, mut d, mut stats) = start;
+        for step in [4.0f32, 2.0, 1.0, 0.5] {
+            let step = step.to_radians();
+            for _ in 0..8 {
+                let (u, v) = basis(d);
+                let mut moved = false;
+                for (du, dv) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    let c = (d + (u * du + v * dv) * step).normalize_or_zero();
+                    if c == Vec3::ZERO {
+                        continue;
+                    }
+                    let s = self.stats(c);
+                    let score = scorer.score(&s);
+                    if score < best - 1e-6 {
+                        (best, d, stats) = (score, c, s);
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
+        }
+        (best, d, stats)
+    }
+
     /// Turn around the vertical axis so the long side lies along X; `None` when the model does
     /// not fit on the plate any way round.
     fn yaw_for(&self, tilt: Quat, volume: Option<Vec3>) -> Option<f32> {
@@ -449,7 +544,7 @@ impl Analyzer {
             .voxels
             .iter()
             .step_by((self.voxels.len() / 4000).max(1))
-            .map(|p| (tilt * *p).truncate())
+            .map(|p| (tilt * (*p - self.center)).truncate())
             .collect();
         let mut best: Option<(f32, f32)> = None;
         for k in 0..36 {
@@ -476,6 +571,28 @@ impl Analyzer {
     }
 }
 
+/// Turns the numbers of an orientation into one number: lower is better.
+struct Scorer {
+    w: [f32; 4],
+    surface: f32,
+    /// Area of the printer's plate, mm².
+    plate: f32,
+    max_height: f32,
+}
+
+impl Scorer {
+    fn score(&self, s: &OrientStats) -> f32 {
+        // The share of the surface that needs supports.
+        let support = s.support_load / self.surface.max(1e-6);
+        // The pull on the film grows with the layer; a layer as big as the plate is the worst.
+        let peel = (s.peak_area / self.plate).min(1.0);
+        self.w[0] * support
+            + self.w[1] * peel
+            + self.w[2] * s.height / self.max_height
+            + self.w[3] * (s.slenderness() - 1.0).max(0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +604,22 @@ mod tests {
         // A flat brick, 60 × 40 × 10 mm.
         let m = Mesh::cuboid(Vec3::new(60.0, 40.0, 10.0));
         Bvh::from_mesh(&m, &Mat4::IDENTITY).triangles().to_vec()
+    }
+
+    fn cube(size: Vec3) -> Vec<[Vec3; 3]> {
+        let m = Mesh::cuboid(size);
+        Bvh::from_mesh(&m, &Mat4::IDENTITY).triangles().to_vec()
+    }
+
+    /// How far each axis of the model is from straight up or down, in degrees.
+    fn lean(rotation: Quat) -> Vec<f32> {
+        [Vec3::X, Vec3::Y, Vec3::Z]
+            .iter()
+            .map(|a| {
+                let n = rotation * *a;
+                n.z.abs().clamp(0.0, 1.0).asin().to_degrees()
+            })
+            .collect()
     }
 
     #[test]
@@ -505,41 +638,65 @@ mod tests {
     }
 
     #[test]
-    fn the_best_orientation_is_tilted_with_small_layers() {
+    fn a_brick_prints_on_its_corner_without_overhangs() {
         let a = Analyzer::new(&slab(), 45f32.to_radians().cos()).unwrap();
         let flat = a.stats(Vec3::NEG_Z);
         let best = a.best(Goal::Balanced, None).unwrap();
-        assert!(best.stats.peak_area < flat.peak_area * 0.5, "{best:?}");
-        assert!(best.stats.growth < flat.growth * 0.3, "{best:?}");
-        // No face of the brick is level with the plate.
+        // The whole face lying on the plate needs a grid of supports; on a corner nothing
+        // hangs over.
+        assert!(
+            best.stats.support_load < flat.support_load * 0.05,
+            "{best:?}"
+        );
+        assert!(best.stats.overhang_area < 1.0, "{best:?}");
+        // No face is level with the plate, and it does not stand on a small end.
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
             let n = best.rotation * axis;
             assert!(n.z.abs() < 0.97, "{axis} is level: {n}");
         }
+        assert!(best.stats.slenderness() < 2.0, "{best:?}");
         // The same model, the same answer.
         assert_eq!(a.best(Goal::Balanced, None), Some(best));
-        // The fast goal keeps the print low.
-        let fast = a.best(Goal::Fast, None).unwrap();
-        assert!(fast.stats.height < best.stats.height, "{fast:?} {best:?}");
     }
 
     #[test]
-    fn a_suitcase_leans_on_two_axes_and_does_not_stand_on_its_end() {
+    fn a_cube_stands_on_a_corner_at_clean_angles() {
+        let a = Analyzer::new(&cube(Vec3::splat(20.0)), 45f32.to_radians().cos()).unwrap();
+        let best = a.best(Goal::Balanced, None).unwrap();
+        assert!(best.stats.overhang_area < 1.0, "{best:?}");
+        // The body diagonal points down: every face leans the same, 35.26° from upright.
+        for angle in lean(best.rotation) {
+            assert!((angle - 35.26).abs() < 0.5, "{angle}");
+        }
+    }
+
+    #[test]
+    fn a_suitcase_does_not_stand_on_its_end() {
         // A suitcase-like box: long, thin and tall.
-        let m = Mesh::cuboid(Vec3::new(90.0, 28.0, 62.0));
-        let tris = Bvh::from_mesh(&m, &Mat4::IDENTITY).triangles().to_vec();
+        let tris = cube(Vec3::new(90.0, 28.0, 62.0));
         for wall in [None, Some(2.5)] {
             let a = Analyzer::with_wall(&tris, 45f32.to_radians().cos(), wall).unwrap();
             let best = a.best(Goal::Balanced, None).unwrap();
             // Not a tall tower on a small end.
-            assert!(best.stats.slenderness() < 1.4, "{wall:?} {best:?}");
-            // No face is level and none stands straight up: it is turned on two axes.
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                let n = best.rotation * axis;
-                assert!(n.z.abs() < 0.97, "{wall:?}: {axis} is level: {n}");
-                assert!(n.z.abs() > 0.1, "{wall:?}: {axis} stands upright: {n}");
-            }
+            assert!(best.stats.slenderness() < 1.8, "{wall:?} {best:?}");
+            // Much less hangs over than with the big side down.
+            let flat = a.stats(Vec3::NEG_Z);
+            assert!(
+                best.stats.support_load < flat.support_load * 0.2,
+                "{wall:?} {best:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_low_goal_keeps_the_print_low() {
+        let a = Analyzer::new(&slab(), 45f32.to_radians().cos()).unwrap();
+        let balanced = a.best(Goal::Balanced, None).unwrap();
+        let fast = a.best(Goal::Fast, None).unwrap();
+        assert!(
+            fast.stats.height < balanced.stats.height,
+            "{fast:?} {balanced:?}"
+        );
     }
 
     #[test]

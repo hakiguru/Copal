@@ -907,8 +907,8 @@ pub fn hollow_object_detailed(
 }
 
 /// Overhangs of an object as it stands now: faces that point down more steeply than the overhang
-/// angle, the lowest vertices and the edges that need holding. What the red faces in the 3D view
-/// show, as numbers.
+/// angle, and the free rims that need holding. What the red faces in the 3D view show, as
+/// numbers.
 pub fn overhang_report(
     doc: &Document,
     id: ObjectId,
@@ -920,7 +920,7 @@ pub fn overhang_report(
         .ok_or_else(|| CommandError::Invalid(format!("object {id} is empty")))?;
     let s = &doc.settings.supports;
     Ok(copal_supports::find_overhangs(
-        bvh.triangles(),
+        &bvh,
         s.overhang_angle_deg.to_radians().cos(),
         copal_supports::spacing_for(s),
         lo.z,

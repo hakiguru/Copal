@@ -39,8 +39,8 @@ rendering (Mesa llvmpipe) as a fallback, and on a system without a desktop
 
 ## Presets
 
-- Printers: as many as we can, with their native file formats (`.goo`, `.ctb`, Photon Workshop formats, …).
-- Resins: popular resins with their real properties and exposure settings.
+- Copal ships no printers, resins or settings presets: the user adds them as files in the config folder.
+- `contrib/presets/` holds ready-made printer and resin files that are not part of the app.
 - See `docs/FORMATS.md` and `docs/PRESETS.md`.
 
 ## Tech stack (decided)
@@ -88,11 +88,12 @@ rendering (Mesa llvmpipe) as a fallback, and on a system without a desktop
 
 ## Test hardware
 
-- Main test printer: **Elegoo Saturn 4 Ultra 16K** (`.goo` format).
+- Main test printer: **Elegoo Saturn 4 Ultra 16K** (`.goo` format). Not built in: its file is in
+  `contrib/presets/` and is added by hand.
 - Main test resin: **Anycubic ABS-Like Resin Pro 2** (clear and grey).
   Known good settings on that printer (from the owner's printed files): 0.03 mm layers,
   1.3–1.4 s exposure, 5 bottom layers × 29 s, 5 transition layers, two-stage lift.
-  See `presets/` and `docs/research/lychee-2026-10.md`.
+  See `contrib/presets/` and `docs/research/lychee-2026-10.md`.
 - Other printers are marked *experimental* until someone confirms a real print.
 
 ## Repository map
@@ -108,7 +109,7 @@ docs/FEATURES.md   feature checklist vs Lychee Lite / Plus and Chitubox
 docs/RESEARCH.md   how we study Lychee and other slicers (black-box only)
 docs/CALIBRATION.md  calibration wizard: finding exposure for your resin batch
 CHANGELOG.md       release notes
-presets/           printer and resin presets (TOML)
+contrib/presets/   ready-made printers and resins (the owner's), not part of the app, added by hand
 packaging/         installers: Linux (deb, rpm, AppImage, AUR, Flatpak) and Windows (Inno Setup)
 docs/research/     black-box notes about other slicers
 wiki/              wiki pages (published automatically)
@@ -122,8 +123,7 @@ When a feature lands, update its wiki page and remove the "planned" banner.
 crates/copal-core       document, Command system, undo/redo, text language, .copal files,
                         project settings, print history, app settings
 crates/copal-mesh       triangle mesh, STL/OBJ/3MF import, binary mesh format, ray casts
-crates/copal-presets    printer/resin database (embedded from presets/), settings structs,
-                        personal presets
+crates/copal-presets    printer and resin templates, settings structs, personal presets
 crates/copal-slice      layer rasterizer (body / cut / keep windings, anti-aliasing, streaming rows)
 crates/copal-formats    .goo writer/reader, thumbnails, export of a project
 crates/copal-supports   support generator (islands, overhangs, lattice of braces, raft), hollowing,
@@ -133,6 +133,7 @@ crates/copal-ui-common  theme, crystal borders, widgets, OpenGL 3D view, gizmos,
 crates/copal-*          other engine crates (stubs until their milestone)
 apps/copal              full app        apps/copal-lite   Lite        apps/copal-cli   CLI
 tools/ui-shot.sh        screenshot an app in a virtual display (Xvfb) to check the UI
+tools/goocheck          independent .goo checker in Go: `go run ./tools/goocheck -islands part.goo`
                         (SHOT_KEYS="2 ctrl+p" presses keys first)
 ```
 
@@ -175,3 +176,5 @@ tools/ui-shot.sh        screenshot an app in a virtual display (Xvfb) to check t
 - `HANDOFF.md` in the repo root and `scratch/` are not tracked. They hold the notes of the last
   session (state, open questions, how to run and check things on that machine) and its test
   files. Read `HANDOFF.md` before starting; leave it for the next one.
+
+<!-- marker-test -->

@@ -17,7 +17,7 @@ fn main() {
     let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::ZERO);
     let b = Bvh::from_mesh(&mesh, &m);
     let (lo, hi) = b.bounds().unwrap();
-    let s = SupportSettings::medium();
+    let s = SupportSettings::default();
     let pos = Vec3::new(-(lo.x + hi.x) / 2.0, -(lo.y + hi.y) / 2.0, 6.0 - lo.z);
     let bvh = Bvh::from_mesh(&mesh, &(Mat4::from_translation(pos) * m));
     println!("size {:?}, {} triangles", hi - lo, mesh.triangles.len());

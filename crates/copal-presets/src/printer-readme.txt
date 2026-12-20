@@ -5,9 +5,11 @@ Every .toml file in this folder is one printer. Copal reads the folder while it 
 here and the printer shows up in the printer list within a few seconds. Updates of Copal never
 touch it.
 
-The easiest way to make a file: choose a printer close to yours in Copal, then
-"Save as my printer" (Settings → Print) or `presets save printer <name>` in the console, and
-change the numbers in the file. You can also copy a file someone shared with you, or write one:
+The easiest way to make a file: "Add a printer by its numbers" (Settings → Print → My printer),
+or `presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm>
+format=<ext>` in the console. You can also choose a printer close to yours, "Save as my printer"
+(`presets save printer <name>`) and change the numbers in the file, copy a file someone shared
+with you, or write one:
 
     brand = "Elegoo"
     model = "Saturn 4 Ultra 16K"
@@ -36,8 +38,7 @@ change the numbers in the file. You can also copy a file someone shared with you
 Only [screen] (resolution, size_mm), [build] and [file] are required. Without an id the printer
 is "my/<file name>"; brand and model are taken from the file name when they are missing.
 
-A file with the same `id` as a built-in printer (for example id = "elegoo/saturn-4-ultra-16k")
-replaces the built-in one.
+A file saved again under the same name replaces the older one.
 
 Copal writes .goo files today. A printer with another format can be laid out and prepared, and
 it exports as soon as Copal learns that format.

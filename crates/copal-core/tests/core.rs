@@ -9,6 +9,37 @@ fn session_with_cube() -> Session {
     s
 }
 
+/// Copal ships no printers and no resins: tests that need them put them in the library.
+fn test_library() -> copal_core::presets::Library {
+    use copal_core::presets::*;
+    let mut lib = Library::default();
+    lib.printers.push(test_printer());
+    lib.resins.push(Resin {
+        id: "my/test".into(),
+        brand: "My".into(),
+        name: "Test".into(),
+        color: String::new(),
+        kind: String::new(),
+        based_on: None,
+        profiles: vec![ResinProfile {
+            printer: "my/test-printer".into(),
+            settings: PrintSettings {
+                exposure: ExposureSettings {
+                    layer_height_mm: 0.03,
+                    ..ExposureSettings::default()
+                },
+                motion: MotionSettings {
+                    lift_speed: [45.0, 180.0],
+                    ..MotionSettings::default()
+                },
+                cost: CostSettings::default(),
+            },
+            source: None,
+        }],
+    });
+    lib
+}
+
 #[test]
 fn add_move_undo_redo() {
     let mut s = session_with_cube();
@@ -113,10 +144,10 @@ fn script_reports_failing_line() {
 
 #[test]
 fn every_recorded_command_replays_to_the_same_document() {
+    copal_core::set_library(test_library());
     let mut s = Session::new(Document::new("Replay"));
     s.run_script(
-        "project.set_printer printer=elegoo/saturn-4-ultra-16k\n\
-         project.set_resin resin=\"anycubic/abs-like-pro-2-grey\"\n\
+        "project.set_printer printer=my/test-printer\n\
          object.add_cube x=10 y=20 z=5 name=\"Base plate\"\n\
          object.move id=1 x=3.5\n\
          object.rotate id=1 z=30\n\
@@ -159,8 +190,9 @@ fn registry_is_sorted_and_documented() {
 
 #[test]
 fn project_round_trip_in_memory() {
+    copal_core::set_library(test_library());
     let mut s = session_with_cube();
-    s.run_script("project.set_printer printer=elegoo/saturn-4-ultra-16k\nobject.move id=1 x=12\nobject.add_cube size=3")
+    s.run_script("project.set_printer printer=my/test-printer\nobject.move id=1 x=12\nobject.add_cube size=3")
         .unwrap();
     let mut buf = Cursor::new(Vec::new());
     project::write_to(&s.doc, &mut buf).unwrap();
@@ -215,13 +247,13 @@ fn rejects_non_projects_and_newer_versions() {
 
 #[test]
 fn resin_applies_its_profile_and_undo_restores() {
+    copal_core::set_library(test_library());
     let mut s = Session::new(Document::default());
     let before = s.doc.settings;
-    s.run_line("project.set_printer printer=elegoo/saturn-4-ultra-16k")
+    s.run_line("project.set_printer printer=my/test-printer")
         .unwrap();
     assert_eq!(s.doc.settings, before, "no resin yet, settings stay");
-    s.run_line("project.set_resin resin=anycubic/abs-like-pro-2-grey")
-        .unwrap();
+    s.run_line("project.set_resin resin=my/test").unwrap();
     assert_eq!(s.doc.settings.print.exposure.layer_height_mm, 0.03);
     assert_eq!(s.doc.settings.print.motion.lift_speed, [45.0, 180.0]);
     s.history.undo(&mut s.doc).unwrap();
@@ -456,12 +488,16 @@ fn center_reset_overhangs_and_automatic_drain_holes() {
 
     // A cube flat on the plate has nothing hanging over; tilted and lifted it has.
     let flat = copal_core::prepare::overhang_report(&s.doc, ObjectId(1)).unwrap();
-    assert_eq!((flat.regions, flat.minima), (0, 0));
+    assert_eq!(flat.rim_length, 0.0);
     assert!(flat.contacts.is_empty());
     s.run_script("object.rotate id=1 x=33 y=-16\nobject.move id=1 z=6")
         .unwrap();
     let tilted = copal_core::prepare::overhang_report(&s.doc, ObjectId(1)).unwrap();
-    assert_eq!((tilted.regions, tilted.minima), (1, 1));
+    assert!(
+        (tilted.rim_length - 80.0).abs() < 0.5,
+        "{}",
+        tilted.rim_length
+    );
     assert!((tilted.area - 400.0).abs() < 1.0, "{}", tilted.area);
 
     // Drain holes need a hollow; then they go in at the lowest points, straight down.

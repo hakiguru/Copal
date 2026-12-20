@@ -52,8 +52,8 @@ This wiki is the user guide. It grows together with the app.
 
 - [[Supported printers|Supported-Printers]] — which printers work and how well they are tested
 - [[File formats|File-Formats]] — `.goo`, `.ctb`, Photon Workshop formats and others
-- [[Resin presets|Resin-Presets]] — built-in starting points and your own presets
-- [[Add a printer or resin|Adding-Printers-and-Resins]] — help the database grow
+- [[Resin presets|Resin-Presets]] — your own resins and settings presets
+- [[Add a printer or resin|Adding-Printers-and-Resins]] — add your own printer and resin files
 
 ## Help
 

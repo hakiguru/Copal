@@ -1,7 +1,10 @@
-## Built-in presets
-Starting points with a source for every value. Today: Anycubic ABS-Like Resin Pro 2 Grey on the
-Elegoo Saturn 4 Ultra 16K (settings from real prints). Choosing a resin applies its settings for
-your printer.
+## Presets from the project
+There are none. A resin is personal: the same bottle prints differently on another printer, in
+another colour, from another batch, in a colder room. So every resin in Copal is your own (see
+below) or a file someone shared. The project owner's resin, Anycubic ABS-Like Resin Pro 2 Grey on
+the Elegoo Saturn 4 Ultra 16K (settings from real prints), is in
+[`contrib/presets`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) and is added
+with **Import file…**. Choosing a resin applies its settings for your printer.
 
 ## Your own presets (0.1)
 Every settings tab has a presets row (**Exposure presets**, **Supports presets**, …): **Load…**, a name
@@ -12,13 +15,13 @@ field with **Save**, and **Delete…**.
 | `exposure` | Resin | layer height, exposure, bottom layers and exposure, transition layers, light power |
 | `motion` | Print | anti-aliasing, lift and retract (two stages), waits |
 | `layout` | Layout | keep on plate, spacing, snapping |
-| `supports` | Supports | every support setting (built in: light, medium, heavy) |
+| `supports` | Supports | every support setting |
 | `hollow` | Hollow | wall thickness, precision, drain holes |
 | `resin` | Resin → My resin | all print settings as a resin for this printer; it appears in the resin list (see below) |
-| `printer` | Print → My printer | the printer itself: screen, build height, file format (0.3, see [[Add a printer or resin|Adding-Printers-and-Resins]]) |
+| `printer` | Print → My printer | the printer itself: screen, build height, file format (see [[Add a printer or resin|Adding-Printers-and-Resins]]) |
 
 From the terminal: `copal-cli presets save part.copal exposure "grey 21C"`,
-`copal-cli presets load part.copal supports heavy`, or `presets …` in the console.
+`copal-cli presets load part.copal supports my-heavy`, or `presets …` in the console.
 
 ## Your own resins (0.2)
 In **Settings → Resin → My resin**:
@@ -42,7 +45,7 @@ In a resin file the price goes into the profile:
 
 ```toml
 [[profiles]]
-printer = "elegoo/saturn-4-ultra-16k"
+printer = "my/saturn-4-ultra-16k"
 resin_price = 2500          # per kilogram (or per litre with price_per = "l")
 price_per = "kg"
 currency = "₽"
@@ -63,13 +66,12 @@ name = "ABS-Like Pro 2"
 color = "Grey"
 
 [[profiles]]
-printer = "elegoo/saturn-4-ultra-16k"     # copal-cli printers lists the ids
+printer = "my/saturn-4-ultra-16k"     # copal-cli printers lists the ids
 exposure_s = 1.4
 bottom_exposure_s = 29.0
 ```
 
-Everything you leave out gets Copal's default. Add one `[[profiles]]` per printer. A file with the
-`id` of a built-in resin (for example `id = "anycubic/abs-like-pro-2-grey"`) replaces it.
+Everything you leave out gets Copal's default. Add one `[[profiles]]` per printer.
 
 From the terminal:
 ```
@@ -82,9 +84,9 @@ presets save resin ABS 30um brand=Anycubic color=Grey   # in the console or copa
 Lychee `.lyr` profiles are encrypted, so Copal can't read them. Copy the numbers from Lychee's
 resin settings into the Resin tab instead, then save them as your resin.
 
-## Why not just one database?
-The same resin prints differently in another color, another batch, or a colder room.
-That is why Copal puts calibration first (0.3) and presets second.
+## Why are there no resin settings in the program?
+The same resin prints differently in another color, another batch, or a colder room. A file
+someone shared is a starting point, not an answer: your own test print is.
 
 ## Where they live
 `~/.config/copal/presets` (Linux), `%APPDATA%\Copal\presets` (Windows). Plain TOML files —

@@ -10,7 +10,6 @@ use copal_core::prepare::{
     AutoPrepare, AutoSupports, Hollow, HollowResult, Orient, OrientResult, PrepareOptions,
     PreparedObject,
 };
-use copal_core::presets::SupportSettings;
 use copal_core::supports::{Goal, Island, Mode, SupportSet};
 use copal_core::{Batch, Command, Document, ObjectId};
 use copal_mesh::Mesh;
@@ -88,18 +87,15 @@ pub(crate) struct PrepState {
 }
 
 /// The kinds of base under the supports, with what they are for.
-pub(crate) const BASES: [(&str, &str); 4] = [
+pub(crate) const BASES: [(&str, &str); 3] = [
     (
         "Raft",
         "One plate under all supports: holds best, uses the most resin",
     ),
     (
         "Pads",
-        "A round pad under each foot: less resin, easy to take off",
-    ),
-    (
-        "Grid",
-        "Pads tied by bars that lie on the plate, like a net: holds well with little resin",
+        "Small feet on the plate, tied by a lattice of thin bars into one piece: holds well \
+         with little resin",
     ),
     (
         "None",
@@ -112,12 +108,12 @@ impl Workspace {
     pub(crate) fn base_choice(&self) -> usize {
         let s = &self.doc().settings.supports;
         if !s.raft {
-            return 3;
+            return 2;
         }
         match s.base {
             copal_core::supports::BaseKind::Raft => 0,
-            copal_core::supports::BaseKind::Pads => 1,
-            copal_core::supports::BaseKind::Grid => 2,
+            // `grid` is the old name of the lattice base.
+            copal_core::supports::BaseKind::Pads | copal_core::supports::BaseKind::Grid => 1,
         }
     }
 
@@ -126,7 +122,6 @@ impl Workspace {
         let line = match i {
             0 => "supports.set raft=true base=raft",
             1 => "supports.set raft=true base=pads",
-            2 => "supports.set raft=true base=grid",
             _ => "supports.set raft=false",
         };
         self.run(line);
@@ -145,34 +140,6 @@ impl Workspace {
 
 /// What a drain hole check depends on: object, hollow, number and depth of the holes.
 type HoleKey = (ObjectId, usize, usize, u32);
-
-/// The names of the support presets, with what they are for.
-const SUPPORT_PRESETS: [(&str, &str); 3] = [
-    (
-        "Light",
-        "Thin tips that come off easily: small, light parts (Ctrl+1)",
-    ),
-    ("Medium", "The everyday preset (Ctrl+2)"),
-    (
-        "Heavy",
-        "Thick, dense supports for big, heavy parts (Ctrl+3)",
-    ),
-];
-
-/// Which preset the support settings are, if they are one.
-fn support_preset(s: &SupportSettings) -> Option<usize> {
-    [
-        SupportSettings::light(),
-        SupportSettings::medium(),
-        SupportSettings::heavy(),
-    ]
-    .iter()
-    .position(|p| {
-        p.tip_diameter_mm == s.tip_diameter_mm
-            && p.diameter_mm == s.diameter_mm
-            && p.density == s.density
-    })
-}
 
 /// Mesh of a support set placed at height `z` (and X = Y = 0); the view adds X and Y.
 pub(crate) fn support_mesh<'a>(
@@ -956,11 +923,6 @@ impl Workspace {
 
         // ---- 4. Supports: preset and mode, the big button, then the tools for single supports.
         widgets::section(ui, look, "4 · Supports");
-        let preset = support_preset(&self.doc().settings.supports);
-        if let Some(i) = widgets::choice_row(ui, look, &SUPPORT_PRESETS, preset) {
-            let name = ["light", "medium", "heavy"][i];
-            self.run(&format!("presets load supports {name}"));
-        }
         ui.label(
             RichText::new("Base on the plate")
                 .small()
@@ -1004,8 +966,9 @@ impl Workspace {
                 w,
             )
             .on_hover_text(format!(
-                "{}. Lifts the model, finds islands, edges and overhangs, ties the supports \
-                 together with braces and adds a raft. Supports you placed by hand stay.",
+                "{}. Lifts the model, supports islands, the lowest zone and the overhangs the \
+                 model does not hold itself, ties the supports together with braces and adds a \
+                 base. Supports you placed by hand stay.",
                 self.key_text("auto_supports")
             ))
             .clicked()

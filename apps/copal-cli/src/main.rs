@@ -30,10 +30,10 @@ enum Cmd {
         /// Project name (defaults to the file name).
         #[arg(long)]
         name: Option<String>,
-        /// Printer preset id, e.g. elegoo/saturn-4-ultra-16k.
+        /// Printer preset id, e.g. my/saturn-4-ultra-16k.
         #[arg(long)]
         printer: Option<String>,
-        /// Resin preset id, e.g. anycubic/abs-like-pro-2-grey.
+        /// Resin preset id, e.g. my/grey-30um.
         #[arg(long)]
         resin: Option<String>,
         /// Overwrite the file if it exists.
@@ -73,10 +73,11 @@ enum Cmd {
     /// copal-cli history | history show <id> | history rate <id> 5 good "note"
     /// | history open <id> <new.copal> | history remove <id> | history folder
     History { args: Vec<String> },
-    /// Personal presets: list, save from a project, load into a project, delete.
+    /// Personal presets: list, save from a project, load into a project, delete, add a printer.
     ///
     /// copal-cli presets | presets save <project> <kind> <name> | presets load <project> <kind> <name>
-    /// | presets delete <kind> <name>     kinds: resin, exposure, motion, supports, hollow, layout
+    /// | presets delete <kind> <name>     kinds: printer, resin, exposure, motion, supports, hollow, layout
+    /// | presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm> format=<ext>
     Presets { args: Vec<String> },
     /// List known printers.
     Printers,

@@ -448,7 +448,7 @@ impl Workspace {
             .bounds()
             .map(|b| {
                 (
-                    (b.max.z.max(0.0) / e.layer_height_mm).ceil() as u32,
+                    (b.max.z.max(0.0) / e.layer_height_mm + 0.5).floor() as u32,
                     b.max.z,
                 )
             })
@@ -1189,7 +1189,7 @@ impl Workspace {
                         "Base diameter",
                         "base_diameter_mm",
                         s.base_diameter_mm,
-                        "Foot on the raft",
+                        "Foot on the plate or the raft",
                     ),
                 ] {
                     row_label(ui, look, label, hint);
@@ -1323,7 +1323,7 @@ impl Workspace {
             "auto_parent",
             s.auto_parent,
             "Let close supports share a trunk",
-            "A support next to another leans over and joins it: fewer feet, a smaller raft",
+            "A support next to another leans over and joins it: fewer feet, a smaller base",
         );
         check(
             self,
@@ -1341,10 +1341,14 @@ impl Workspace {
         {
             self.set_base(i);
         }
+        // Thickness and margin only mean something for a raft.
         egui::Grid::new("raft")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
+                if base != 0 {
+                    return;
+                }
                 row_label(ui, look, "Thickness", "");
                 num(
                     self,
@@ -1377,13 +1381,7 @@ impl Workspace {
                 );
                 ui.end_row();
             });
-        self.preset_row(
-            ui,
-            look,
-            Kind::Supports,
-            "supports",
-            &["light", "medium", "heavy"],
-        );
+        self.preset_row(ui, look, Kind::Supports, "supports", &[]);
     }
 
     fn hollow_tab(&mut self, ui: &mut Ui, look: &Look) {
@@ -1638,7 +1636,7 @@ impl Workspace {
         };
         let layers = doc
             .bounds()
-            .map(|b| (b.max.z.max(0.0) / e.layer_height_mm).ceil() as u32)
+            .map(|b| (b.max.z.max(0.0) / e.layer_height_mm + 0.5).floor() as u32)
             .unwrap_or(0);
         ui.label(
             RichText::new(format!("Copal {}", copal_core::VERSION))

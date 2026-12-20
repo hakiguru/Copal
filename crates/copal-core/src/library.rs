@@ -1,6 +1,6 @@
 //! The preset library the commands look printers and resins up in.
 //!
-//! Starts as the built-in presets. Apps call [`set_library`] at start-up to add the user's own.
+//! Starts empty. Apps call [`set_library`] at start-up to load the user's own.
 
 use std::sync::{Arc, RwLock};
 
@@ -8,12 +8,12 @@ use copal_presets::Library;
 
 static LIBRARY: RwLock<Option<Arc<Library>>> = RwLock::new(None);
 
-/// The current library (built-in presets until an app sets another one).
+/// The current library (empty until an app sets another one).
 pub fn library() -> Arc<Library> {
     if let Some(lib) = LIBRARY.read().ok().and_then(|l| l.clone()) {
         return lib;
     }
-    let lib = Arc::new(Library::builtin());
+    let lib = Arc::new(Library::default());
     if let Ok(mut slot) = LIBRARY.write() {
         slot.get_or_insert_with(|| lib.clone());
     }
@@ -27,7 +27,7 @@ pub fn set_library(lib: Library) {
     }
 }
 
-/// Built-in presets plus the user's own from the config folder.
+/// The user's own presets from the config folder.
 pub fn load_user_library() -> Library {
     Library::load(user_presets().as_ref())
 }

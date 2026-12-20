@@ -38,9 +38,13 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seg: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(700);
     let aa: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8);
+    // Copal ships no printers: the benchmark uses the small test printer.
+    let mut lib = copal_core::presets::Library::default();
+    lib.printers.push(copal_core::presets::test_printer());
+    copal_core::set_library(lib);
     let mut s = Session::new(Document::new("bench"));
     s.run_script(&format!(
-        "project.set_printer printer=elegoo/saturn-4-ultra-16k\nprint.set layer_height_mm=0.03 anti_aliasing={aa}"
+        "project.set_printer printer=my/test-printer\nprint.set layer_height_mm=0.03 anti_aliasing={aa}"
     ))
     .unwrap();
     let mesh = sphere(30.0, seg);

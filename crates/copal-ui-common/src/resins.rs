@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use copal_core::presets::{Imported, Kind};
 use copal_core::{library, script::quote};
-use egui::{RichText, TextEdit, Ui};
+use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::files::Purpose;
 use crate::look::Look;
@@ -34,6 +34,96 @@ pub struct ResinState {
     pub printer_name: String,
     /// Ids of the printers that come from the personal folder.
     personal_printers: Vec<String>,
+    /// The "Add a printer by its numbers" form.
+    pub printer_form: PrinterForm,
+}
+
+/// A printer typed in by hand: the numbers from its spec sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrinterForm {
+    pub brand: String,
+    pub model: String,
+    /// Screen resolution in pixels, X and Y.
+    pub resolution: [u32; 2],
+    /// Size of the display area in mm, X and Y.
+    pub size_mm: [f32; 2],
+    /// Build height in mm.
+    pub height_mm: f32,
+    /// The file the printer reads, without the dot.
+    pub format: String,
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+    /// Two-stage lift and retract.
+    pub tsmc: bool,
+}
+
+impl Default for PrinterForm {
+    fn default() -> Self {
+        Self {
+            brand: String::new(),
+            model: String::new(),
+            resolution: [0, 0],
+            size_mm: [0.0, 0.0],
+            height_mm: 0.0,
+            format: "goo".into(),
+            mirror_x: false,
+            mirror_y: false,
+            tsmc: false,
+        }
+    }
+}
+
+impl PrinterForm {
+    /// Is there enough to add a printer?
+    pub fn complete(&self) -> bool {
+        !self.model.trim().is_empty()
+            && self.resolution.iter().all(|v| *v > 0)
+            && self.size_mm.iter().all(|v| *v > 0.0)
+            && self.height_mm > 0.0
+            && !self.format.trim().is_empty()
+    }
+
+    /// The command that adds it. `name` is the model, or brand and model.
+    pub fn command(&self) -> String {
+        let (brand, model) = (self.brand.trim(), self.model.trim());
+        let name = if brand.is_empty() {
+            model.to_string()
+        } else {
+            format!("{brand} {model}")
+        };
+        let mut line = format!(
+            "presets add printer {} brand={} resolution={},{} size={},{} height={} format={}",
+            quote(&name),
+            quote(brand),
+            self.resolution[0],
+            self.resolution[1],
+            self.size_mm[0],
+            self.size_mm[1],
+            self.height_mm,
+            quote(self.format.trim()),
+        );
+        for (key, on) in [
+            ("mirror_x", self.mirror_x),
+            ("mirror_y", self.mirror_y),
+            ("tsmc", self.tsmc),
+        ] {
+            if on {
+                line.push_str(&format!(" {key}=true"));
+            }
+        }
+        line
+    }
+
+    /// The id the new printer gets.
+    pub fn id(&self) -> String {
+        let (brand, model) = (self.brand.trim(), self.model.trim());
+        let name = if brand.is_empty() {
+            model.to_string()
+        } else {
+            format!("{brand} {model}")
+        };
+        format!("my/{}", copal_core::presets::slug(&name))
+    }
 }
 
 /// Opens a folder in the system file manager. Errors are returned for the console.
@@ -281,6 +371,107 @@ impl Workspace {
                     .color(p.text_faint),
             );
         }
+        self.printer_form_section(ui, look);
+    }
+
+    /// "Add a printer by its numbers": brand, model, screen, build height, file format.
+    fn printer_form_section(&mut self, ui: &mut Ui, look: &Look) {
+        let p = look.pal;
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new("Add a printer by its numbers")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(
+                        "The numbers are on the printer's spec sheet: the screen resolution in \
+                         pixels, the size of the display area in mm, the build height. Copal \
+                         writes .goo files; a printer with another format can be laid out and \
+                         prepared, and exports when Copal learns that format.",
+                    )
+                    .small()
+                    .color(p.text_faint),
+                );
+                let w = ui.available_width();
+                let mut f = std::mem::take(&mut self.resins.printer_form);
+                egui::Grid::new("printer-form")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        for (label, text, hint) in [
+                            ("Brand", &mut f.brand, "Elegoo"),
+                            ("Model", &mut f.model, "Saturn 4 Ultra 16K"),
+                        ] {
+                            ui.label(RichText::new(label).color(p.text_weak));
+                            ui.add(
+                                TextEdit::singleline(text)
+                                    .hint_text(hint)
+                                    .desired_width((w - 90.0).max(80.0)),
+                            );
+                            ui.end_row();
+                        }
+                        ui.label(RichText::new("Screen").color(p.text_weak));
+                        ui.horizontal(|ui| {
+                            for v in &mut f.resolution {
+                                ui.add(DragValue::new(v).range(0..=100_000).suffix(" px"));
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new("Display").color(p.text_weak));
+                        ui.horizontal(|ui| {
+                            for v in &mut f.size_mm {
+                                ui.add(
+                                    DragValue::new(v)
+                                        .speed(0.1)
+                                        .range(0.0..=1000.0)
+                                        .suffix(" mm"),
+                                );
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new("Height").color(p.text_weak));
+                        ui.add(
+                            DragValue::new(&mut f.height_mm)
+                                .speed(0.5)
+                                .range(0.0..=1000.0)
+                                .suffix(" mm"),
+                        );
+                        ui.end_row();
+                        ui.label(RichText::new("File").color(p.text_weak));
+                        ui.add(
+                            TextEdit::singleline(&mut f.format)
+                                .hint_text("goo")
+                                .desired_width(80.0),
+                        );
+                        ui.end_row();
+                    });
+                if f.resolution.iter().all(|v| *v > 0) && f.size_mm.iter().all(|v| *v > 0.0) {
+                    let px = f.size_mm[0] / f.resolution[0] as f32 * 1000.0;
+                    let py = f.size_mm[1] / f.resolution[1] as f32 * 1000.0;
+                    ui.label(
+                        RichText::new(format!("One pixel is {px:.1} × {py:.1} µm"))
+                            .small()
+                            .color(p.text_faint),
+                    );
+                }
+                ui.checkbox(&mut f.mirror_x, "Mirror the image left to right");
+                ui.checkbox(&mut f.mirror_y, "Mirror the image top to bottom")
+                    .on_hover_text("Elegoo printers need this. Check with a test print if unsure.");
+                ui.checkbox(&mut f.tsmc, "Two-stage lift and retract");
+                let ready = f.complete();
+                ui.add_enabled_ui(ready, |ui| {
+                    if widgets::button(ui, look, ButtonKind::Primary, "Add printer")
+                        .on_hover_text("Writes this printer to your printer folder and selects it")
+                        .clicked()
+                    {
+                        self.run(&f.command());
+                        self.run(&format!("project.set_printer printer={}", quote(&f.id())));
+                        self.reload_resins(false);
+                        self.framed = false;
+                        f = PrinterForm::default();
+                    }
+                });
+                self.resins.printer_form = f;
+            });
     }
 
     /// The "My resin" part of the Resin tab.
@@ -408,5 +599,31 @@ impl Workspace {
                     .color(p.error),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_printer_form_builds_the_command_and_the_id() {
+        let mut f = PrinterForm::default();
+        assert!(!f.complete());
+        f.brand = "Elegoo".into();
+        f.model = "Saturn 4 Ultra 16K".into();
+        f.resolution = [15120, 6230];
+        f.size_mm = [211.68, 118.37];
+        f.height_mm = 220.0;
+        f.mirror_y = true;
+        f.tsmc = true;
+        assert!(f.complete());
+        assert_eq!(
+            f.command(),
+            "presets add printer \"Elegoo Saturn 4 Ultra 16K\" brand=Elegoo \
+             resolution=15120,6230 size=211.68,118.37 height=220 format=goo \
+             mirror_y=true tsmc=true"
+        );
+        assert_eq!(f.id(), "my/elegoo-saturn-4-ultra-16k");
     }
 }

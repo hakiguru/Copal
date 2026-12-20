@@ -3,7 +3,9 @@
 ## Quick start
 
 ```sh
-copal-cli new part.copal --printer elegoo/saturn-4-ultra-16k --resin anycubic/abs-like-pro-2-grey
+copal-cli presets add printer "Saturn 4 Ultra 16K" brand=Elegoo resolution=15120,6230 \
+  size=211.68,118.37 height=220 format=goo mirror_y=true tsmc=true   # your printer, once
+copal-cli new part.copal --printer my/saturn-4-ultra-16k
 copal-cli import part.copal model.stl other.obj --arrange
 copal-cli run part.copal object.prepare id=1 hollow=true   # turn, hollow, drain holes, supports
 copal-cli render part.copal -o part.png                    # a picture of the result
@@ -28,7 +30,7 @@ That is a whole print from a model file, without opening a window.
 | `export <file> [-o out.goo] [--no-history]` | Slice and write the printer file |
 | `shell [file]` | Interactive shell, the same as the console in the apps |
 | `history [show|rate|open|remove|folder] …` | The print history |
-| `presets [save|load <project> <kind> <name>] [delete <kind> <name>] [import <file.toml>] [folder]` | Your presets, printers and resins |
+| `presets [save\|load <project> <kind> <name>] [delete <kind> <name>] [add printer <name> …] [import <file.toml>] [folder]` | Your presets, printers and resins |
 | `printers`, `resins [--printer id] [--all]` | What Copal knows |
 | `inspect <file.goo> [--layer N --png out.png]` | Check a printer file, save a layer as a picture |
 | `render <file> [-o out.png] [--view iso] [--size 1200] [--cut <layer>]` | A picture of the plate: models grey, supports orange. Views: `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `under`. `--cut` shows the plate up to that layer, closed with the real cross-section, like the layer slider |
@@ -64,7 +66,7 @@ Short commands that work on one model (`2`) or on all of them (`all`, or nothing
 | `prepare [id\|all] [hollow\|solid] [keep] [goal] [islands\|no-supports]` | Ready to print in one step: orientation, hollow, drain holes, supports, check. `keep` leaves the orientation |
 | `orient [id\|all] [balanced\|strong\|supports\|fast]` | Turn models the best way up |
 | `supports [auto\|islands\|clear\|list] [id\|all]` | Add or remove supports, or count them. `supports 1` is short for `supports auto 1` |
-| `overhangs [id\|all]` | How much hangs over: area, lowest points, edges |
+| `overhangs [id\|all]` | How much hangs over: area, length of the free edges, places for supports |
 | `islands [id\|all]` | Islands that no support holds |
 | `hollow [id\|all]`, `unhollow [id\|all]` | Hollow with the wall from the settings, or make solid |
 | `holes [auto\|clear\|check] [id\|all] [count]` | Drain holes at the lowest points; `check` says if they open every hollow; alone it lists them |
@@ -81,6 +83,7 @@ copal-cli run part.copal supports.auto id=1            # auto supports (mode=isl
 copal-cli run part.copal object.hollow id=1 thickness=2.5
 copal-cli run part.copal holes.auto id=1               # drain holes at the lowest points
 copal-cli run part.copal holes.add id=1 x=-14 y=-35 z=30 diameter=3   # as deep as the wall
+copal-cli presets add printer "Garage Saturn" brand=Elegoo resolution=11520,5120 size=218.88,122.88 height=220 format=goo mirror_y=true
 copal-cli presets save part.copal printer "Garage Saturn"   # the project's printer as your own template
 copal-cli presets import "My Printer.toml" "My Resin.toml"  # add printer and resin files
 copal-cli presets folder                               # where your printers and resins live

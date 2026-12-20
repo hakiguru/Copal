@@ -99,25 +99,29 @@ pub fn find_islands_in(
                 let mut supported = false;
                 while let Some(p) = queue.pop() {
                     pixels.push(p);
-                    supported |= prev[p];
                     let (c, r) = (p % wu, p / wu);
-                    let mut visit = |q: usize| {
-                        if cur[q] && labels[q] == 0 {
-                            labels[q] = next_label;
-                            queue.push(q);
+                    // Held by the layer below when anything printed within one pixel of it.
+                    // A sharp corner or a sliver thinner than a pixel is sampled as loose
+                    // pixels that the layer below does not quite reach; without this it would
+                    // count as an island and get a support that holds nothing.
+                    for rr in r.saturating_sub(1)..=(r + 1).min(hu - 1) {
+                        for cc in c.saturating_sub(1)..=(c + 1).min(wu - 1) {
+                            supported |= prev[rr * wu + cc];
                         }
-                    };
-                    if c > 0 {
-                        visit(p - 1);
                     }
-                    if c + 1 < wu {
-                        visit(p + 1);
-                    }
-                    if r > 0 {
-                        visit(p - wu);
-                    }
-                    if r + 1 < hu {
-                        visit(p + wu);
+                    // Eight neighbours, so a thin line on the diagonal stays one piece.
+                    for dr in -1i32..=1 {
+                        for dc in -1i32..=1 {
+                            let (q, qr) = (c as i32 + dc, r as i32 + dr);
+                            if q < 0 || qr < 0 || q as usize >= wu || qr as usize >= hu {
+                                continue;
+                            }
+                            let q = qr as usize * wu + q as usize;
+                            if cur[q] && labels[q] == 0 {
+                                labels[q] = next_label;
+                                queue.push(q);
+                            }
+                        }
                     }
                 }
                 if supported {

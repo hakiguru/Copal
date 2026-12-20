@@ -297,28 +297,11 @@ pub struct SupportSettings {
 
 impl Default for SupportSettings {
     fn default() -> Self {
-        Self::medium()
-    }
-}
-
-impl SupportSettings {
-    pub fn light() -> Self {
         Self {
-            tip_diameter_mm: 0.25,
-            tip_length_mm: 1.6,
-            diameter_mm: 0.8,
-            base_diameter_mm: 2.0,
-            density: 0.6,
-            ..Self::medium()
-        }
-    }
-
-    pub fn medium() -> Self {
-        Self {
-            tip_diameter_mm: 0.35,
+            tip_diameter_mm: 0.45,
             tip_length_mm: 2.0,
-            diameter_mm: 1.0,
-            base_diameter_mm: 2.5,
+            diameter_mm: 1.2,
+            base_diameter_mm: 2.8,
             overhang_angle_deg: 45.0,
             density: 1.0,
             safe_distance_mm: 0.5,
@@ -329,20 +312,9 @@ impl SupportSettings {
             auto_parent: true,
             support_islands: true,
             raft: true,
-            base: BaseKind::Raft,
+            base: BaseKind::Pads,
             raft_thickness_mm: 1.0,
             raft_margin_mm: 2.0,
-        }
-    }
-
-    pub fn heavy() -> Self {
-        Self {
-            tip_diameter_mm: 0.5,
-            tip_length_mm: 2.2,
-            diameter_mm: 1.4,
-            base_diameter_mm: 3.0,
-            density: 1.6,
-            ..Self::medium()
         }
     }
 }
@@ -354,10 +326,10 @@ pub enum BaseKind {
     /// One flat plate under all supports: holds best, uses the most resin.
     #[default]
     Raft,
-    /// A round pad under each foot.
+    /// Small cone feet on the plate, tied by a lattice of thin bars into one piece: holds
+    /// well with little resin.
     Pads,
-    /// Pads tied together by bars that lie on the plate, like a net: holds well with little
-    /// resin.
+    /// The name of the lattice base in older versions; works like [`BaseKind::Pads`].
     Grid,
 }
 

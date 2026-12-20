@@ -35,10 +35,10 @@ Built parts are described as they are; planned parts say so. Change this file wh
 |---|---|
 | `copal-core` | Project file, objects, transforms, project settings (print, supports, hollow, layout). **Command system**, undo/redo, app settings, print history (`prints.rs`), the preset library the commands use. |
 | `copal-mesh` | Mesh type (indexed triangles), import/export (STL, OBJ, 3MF, PLY), repair (holes, normals, non-manifold), booleans, plane cut, decimation, hollowing (voxel/SDF offset), drain holes, edit-mode operations. |
-| `copal-supports` | Overhang and island detection, support point sampling, auto supports (light/medium/heavy), a lattice of braces, manual editing, rafts, collision checks, hollowing, drain holes, automatic orientation (`orient.rs`). |
+| `copal-supports` | Overhang and island detection, support point sampling, auto supports, a lattice of braces, manual editing, rafts, collision checks, hollowing, drain holes, automatic orientation (`orient.rs`). |
 | `copal-slice` | Turns a scene into layer images. CPU rasterizer (scanline, multithreaded with `rayon`) and GPU path (`wgpu` compute). Anti-aliasing, blur, XY compensation (elephant foot, holes). |
 | `copal-formats` | One module per printer format: writer first, reader second. Thumbnails, layer encoding (RLE etc.), encryption where needed. |
-| `copal-presets` | Loads the printer and resin database (`presets/`), user presets, validation. |
+| `copal-presets` | Printer and resin templates, settings structs, user presets, validation. |
 | `copal-net` | Sending files to printers over the network (SDCP for Elegoo/Chitu boards first). |
 | `copal-shell` | The shell both GUIs' consoles and `copal-cli shell` run: help, undo/redo, save/open, import, export, presets, print history, completion. |
 | `copal-ui-common` | Shared egui widgets, theme, OpenGL 3D view (`render.rs`, the only module allowed `unsafe`), camera, gizmos, panels, file browser. |
@@ -61,8 +61,7 @@ crates/copal-ui-common/
 apps/copal/
 apps/copal-lite/
 apps/copal-cli/
-presets/printers/<brand>/<model>.toml
-presets/resins/<brand>/<resin>.toml
+contrib/presets/  (ready-made printers and resins, not part of the app)
 packaging/  (deb, rpm, AUR, AppImage, Flatpak, Windows)
 tests/samples/  (models and golden output files)
 ```
@@ -88,12 +87,12 @@ pub trait Command {
 ## CLI shape
 
 ```sh
-# One shot
-copal-cli slice model.stl --printer elegoo/saturn-4-ultra-16k \
-  --resin anycubic/abs-like-pro-2-grey --orient auto --supports medium -o model.goo
+# One shot (printer and resin are files you added yourself)
+copal-cli slice model.stl --printer my/saturn-4-ultra-16k \
+  --resin my/grey-30um --orient auto -o model.goo
 
 # Step by step with a project file
-copal-cli new part.copal --printer elegoo/saturn-4-ultra-16k
+copal-cli new part.copal --printer my/saturn-4-ultra-16k
 copal-cli add part.copal model.stl
 copal-cli run part.copal supports.auto density=heavy
 copal-cli export part.copal -o part.goo
@@ -128,10 +127,10 @@ creates an unsaved copy, so the snapshot never changes.
 
 ## Presets
 
-Built-in presets are the TOML files in `presets/`, embedded at build time by
-`crates/copal-presets/build.rs`. Personal presets live in `<config dir>/presets/<kind>/<name>.toml`
-with kinds `resins`, `exposure`, `motion`, `supports`, `hollow`, `layout`. Loading a preset runs one
-`<section>.set …` command with every value, so it is one undo step and can be replayed as text.
+Copal embeds no presets. Printers, resins and settings presets are TOML files in
+`<config dir>/presets/<kind>/<name>.toml` with kinds `printers`, `resins`, `exposure`, `motion`,
+`supports`, `hollow`, `layout`. Loading a preset runs one `<section>.set …` command with every
+value, so it is one undo step and can be replayed as text.
 
 ## Rendering
 

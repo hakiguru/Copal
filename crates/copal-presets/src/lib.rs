@@ -1,10 +1,9 @@
-//! Printer and resin database, settings structs and personal presets.
+//! Printer and resin templates, settings structs and personal presets.
 //!
-//! Built-in presets are the TOML files in `presets/`, compiled into the binary.
-//! Personal presets live in the user config folder (`<config>/presets/<kind>/<name>.toml`)
-//! and are never touched by updates. Printer templates have their own folder
-//! (`presets/printers/`) and resin templates theirs (`presets/resins/`): every `.toml` file in
-//! them is one printer or one resin.
+//! Copal ships no printers and no resins. Every printer and every resin is a file in the user
+//! config folder (`<config>/presets/<kind>/<name>.toml`) and is never touched by updates.
+//! Printer templates have their own folder (`presets/printers/`) and resin templates theirs
+//! (`presets/resins/`): every `.toml` file in them is one printer or one resin.
 
 pub mod settings;
 
@@ -18,10 +17,6 @@ pub use settings::{
     BaseKind, CostSettings, Currency, ExposureSettings, HollowSettings, LayoutSettings,
     MotionSettings, PriceUnit, PrintSettings, SupportSettings,
 };
-
-mod builtin {
-    include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PresetError {
@@ -193,36 +188,15 @@ fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, PresetError> 
 }
 
 impl Library {
-    /// Only the presets compiled into Copal.
-    pub fn builtin() -> Self {
-        let mut lib = Library::default();
-        for (path, text) in builtin::BUILTIN {
-            // Built-in files are checked by tests, so a parse error here is a bug in the data.
-            if path.starts_with("printers/") {
-                if let Ok(p) = parse::<Printer>(path, text) {
-                    lib.printers.push(p);
-                }
-            } else if path.starts_with("resins/")
-                && let Ok(r) = parse::<Resin>(path, text)
-            {
-                lib.resins.push(r);
-            }
-        }
-        lib.sort();
-        lib
-    }
-
-    /// Built-in presets plus personal resins from `user_dir` (see [`UserPresets`]).
-    /// A personal resin with the same id as a built-in one replaces it.
+    /// The user's own printers and resins from `user_dir` (see [`UserPresets`]).
     pub fn load(user: Option<&UserPresets>) -> Self {
         Self::load_checked(user).0
     }
 
-    /// Like [`Library::load`], plus a message for every personal printer or resin file that
-    /// could not be read, so the user learns why a file they dropped in a folder does not show
-    /// up. A personal printer with the same id as a built-in one replaces it, like resins do.
+    /// Like [`Library::load`], plus a message for every printer or resin file that could not be
+    /// read, so the user learns why a file they dropped in a folder does not show up.
     pub fn load_checked(user: Option<&UserPresets>) -> (Self, Vec<String>) {
-        let mut lib = Self::builtin();
+        let mut lib = Library::default();
         let mut problems = Vec::new();
         if let Some(user) = user {
             let (printers, bad) = user.load_printers();
@@ -634,8 +608,14 @@ pub fn is_printer_text(text: &str) -> bool {
 
 /// Reads a personal printer file. `stem` is its file name without `.toml`.
 fn parse_printer(stem: &str, text: &str) -> Result<Printer, PresetError> {
+    let p: Printer = parse(&format!("{stem}.toml"), text)?;
+    check_printer(p, stem)
+}
+
+/// Checks a printer template and fills in what is missing, the way a file read from disk is
+/// treated. `stem` is the name of its file without `.toml`.
+pub fn check_printer(mut p: Printer, stem: &str) -> Result<Printer, PresetError> {
     let name = format!("{stem}.toml");
-    let mut p: Printer = parse(&name, text)?;
     if p.model.trim().is_empty() {
         p.model = stem.to_string();
     }
@@ -686,18 +666,35 @@ pub const RESIN_README: &str = include_str!("resin-readme.txt");
 /// What the README in the personal printer folder says.
 pub const PRINTER_README: &str = include_str!("printer-readme.txt");
 
-/// Built-in presets for one kind of settings, by name (for example `light`, `medium`, `heavy`).
-pub fn builtin_supports() -> [(&'static str, SupportSettings); 3] {
-    [
-        ("light", SupportSettings::light()),
-        ("medium", SupportSettings::medium()),
-        ("heavy", SupportSettings::heavy()),
-    ]
-}
+/// A small `.goo` printer for tests and examples: 200 × 100 × 200 mm, 20 µm pixels. Its id is
+/// `my/test-printer`.
+pub const TEST_PRINTER_TOML: &str = "id = \"my/test-printer\"\n\
+    brand = \"Test\"\n\
+    model = \"Printer\"\n\
+    status = \"experimental\"\n\
+    \n\
+    [screen]\n\
+    resolution = [10000, 5000]\n\
+    size_mm = [200.0, 100.0]\n\
+    mirror_x = false\n\
+    mirror_y = true\n\
+    greyscale_bits = 8\n\
+    \n\
+    [build]\n\
+    height_mm = 200.0\n\
+    \n\
+    [file]\n\
+    format = \"goo\"\n\
+    format_version = \"V3.0\"\n\
+    thumbnails = [[116, 116], [290, 290]]\n\
+    anti_aliasing_levels = 8\n\
+    \n\
+    [motion]\n\
+    supports_tsmc = true\n";
 
-/// The path of a file inside `presets/` as compiled in, with its text. For `copal-cli presets`.
-pub fn builtin_files() -> &'static [(&'static str, &'static str)] {
-    builtin::BUILTIN
+/// The printer of [`TEST_PRINTER_TOML`].
+pub fn test_printer() -> Printer {
+    parse_printer("test-printer", TEST_PRINTER_TOML).expect("the test printer template is valid")
 }
 
 /// Where personal presets live inside a config folder.
@@ -710,56 +707,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_builtin_file_parses() {
-        for (path, text) in builtin::BUILTIN {
-            if path.starts_with("printers/") {
-                let p: Printer = parse(path, text).unwrap();
-                assert!(
-                    path.ends_with(&format!("{}.toml", p.id)),
-                    "{path}: id {}",
-                    p.id
-                );
-                assert!(p.screen.resolution[0] > 0 && p.build.height_mm > 0.0);
-                assert!(
-                    !p.sources.is_empty(),
-                    "{path}: every printer needs a source"
-                );
-            } else if path.starts_with("resins/") {
-                let r: Resin = parse(path, text).unwrap();
-                assert!(
-                    path.ends_with(&format!("{}.toml", r.id)),
-                    "{path}: id {}",
-                    r.id
-                );
-                for prof in &r.profiles {
-                    assert!(
-                        prof.source.is_some(),
-                        "{path}: every profile needs a source"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn library_has_the_test_printer_and_resin() {
-        let lib = Library::builtin();
-        let p = lib.printer("elegoo/saturn-4-ultra-16k").unwrap();
-        assert_eq!(p.screen.resolution, [15120, 6230]);
-        assert!((p.pixel_mm()[0] - 0.014).abs() < 1e-4);
-        let r = lib.resin("anycubic/abs-like-pro-2-grey").unwrap();
-        let prof = r.profile_for(&p.id).unwrap();
-        assert_eq!(prof.settings.exposure.layer_height_mm, 0.03);
-        assert_eq!(prof.settings.motion.lift_speed, [45.0, 180.0]);
-        assert_eq!(lib.resins_for(&p.id).count(), 1);
+    fn nothing_is_built_in() {
+        let lib = Library::default();
+        assert!(lib.printers.is_empty() && lib.resins.is_empty());
+        let p = test_printer();
+        assert_eq!(p.id, "my/test-printer");
+        assert_eq!(p.volume_mm(), [200.0, 100.0, 200.0]);
+        assert_eq!(p.pixel_mm(), [0.02, 0.02]);
     }
 
     #[test]
     fn user_presets_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let user = UserPresets::new(dir.path());
-        let mut s = SupportSettings::heavy();
-        s.overhang_angle_deg = 50.0;
+        let s = SupportSettings {
+            overhang_angle_deg: 50.0,
+            ..SupportSettings::default()
+        };
         user.save(Kind::Supports, "My Heavy / big", &s).unwrap();
         assert_eq!(user.list(Kind::Supports), vec!["my-heavy-big"]);
         let back: SupportSettings = user.load(Kind::Supports, "my-heavy-big").unwrap();
@@ -773,17 +737,27 @@ mod tests {
     }
 
     #[test]
-    fn user_resin_replaces_builtin() {
+    fn a_resin_file_saved_again_replaces_the_older_one() {
         let dir = tempfile::tempdir().unwrap();
         let user = UserPresets::new(dir.path());
-        let mut r = Library::builtin()
-            .resin("anycubic/abs-like-pro-2-grey")
-            .unwrap()
-            .clone();
+        let mut r = Resin {
+            id: "my/test".into(),
+            brand: "My".into(),
+            name: "Test".into(),
+            color: "Grey".into(),
+            kind: "abs-like".into(),
+            based_on: None,
+            profiles: vec![ResinProfile {
+                printer: "my/test-printer".into(),
+                settings: PrintSettings::default(),
+                source: None,
+            }],
+        };
+        user.save(Kind::Resin, "test", &r).unwrap();
         r.profiles[0].settings.exposure.exposure_s = 1.7;
-        user.save(Kind::Resin, "abs-like-pro-2-grey", &r).unwrap();
+        user.save(Kind::Resin, "test", &r).unwrap();
         let lib = Library::load(Some(&user));
-        let got = lib.resin("anycubic/abs-like-pro-2-grey").unwrap();
+        let got = lib.resin("my/test").unwrap();
         assert_eq!(got.profiles[0].settings.exposure.exposure_s, 1.7);
         assert_eq!(lib.resins.iter().filter(|r| r.id == got.id).count(), 1);
     }
@@ -797,7 +771,7 @@ mod tests {
         // A minimal hand-written file dropped into the folder.
         std::fs::write(
             folder.join("Grey 30um.toml"),
-            "[[profiles]]\nprinter = \"elegoo/saturn-4-ultra-16k\"\nexposure_s = 1.6\n",
+            "[[profiles]]\nprinter = \"my/test-printer\"\nexposure_s = 1.6\n",
         )
         .unwrap();
         std::fs::write(folder.join("broken.toml"), "brand = \n").unwrap();
@@ -806,7 +780,7 @@ mod tests {
         let r = lib.resin("my/grey-30um").expect("dropped file is loaded");
         assert_eq!(r.brand, "My");
         assert_eq!(r.name, "Grey 30um");
-        let p = r.profile_for("elegoo/saturn-4-ultra-16k").unwrap();
+        let p = r.profile_for("my/test-printer").unwrap();
         assert_eq!(p.settings.exposure.exposure_s, 1.6);
         assert_eq!(
             p.settings.exposure.layer_height_mm,
@@ -820,7 +794,7 @@ mod tests {
         let src = dir.path().join("Siraya Fast.toml");
         std::fs::write(
             &src,
-            "# shared by a friend\nid = \"siraya/fast-grey\"\nbrand = \"Siraya Tech\"\nname = \"Fast\"\n[[profiles]]\nprinter = \"elegoo/saturn-4-ultra-16k\"\n",
+            "# shared by a friend\nid = \"siraya/fast-grey\"\nbrand = \"Siraya Tech\"\nname = \"Fast\"\n[[profiles]]\nprinter = \"my/test-printer\"\n",
         )
         .unwrap();
         let before = user.signature(Kind::Resin);
@@ -883,18 +857,20 @@ mod tests {
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems.iter().any(|m| m.starts_with("broken.toml")));
         assert!(problems.iter().any(|m| m.contains("height_mm")));
-        // Built-in printers are still there, and a template with their id replaces them.
-        let builtin = Library::builtin()
-            .printer("elegoo/saturn-4-ultra-16k")
-            .unwrap()
-            .clone();
-        let mut mine = builtin.clone();
+        // A template saved again under the same name replaces the older one.
+        let mut mine = lib.printer("my/test-printer").unwrap().clone();
         mine.build.height_mm = 123.0;
-        user.save(Kind::Printer, "saturn", &mine).unwrap();
+        user.save(Kind::Printer, "Test Printer", &mine).unwrap();
         let lib = Library::load(Some(&user));
-        assert_eq!(lib.printer(&builtin.id).unwrap().build.height_mm, 123.0);
         assert_eq!(
-            lib.printers.iter().filter(|p| p.id == builtin.id).count(),
+            lib.printer("my/test-printer").unwrap().build.height_mm,
+            123.0
+        );
+        assert_eq!(
+            lib.printers
+                .iter()
+                .filter(|p| p.id == "my/test-printer")
+                .count(),
             1
         );
 

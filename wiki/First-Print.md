@@ -33,7 +33,8 @@ See [[Slice and export|Slice-and-Export]].
 What to do for a bulky part, such as a box, a bust or a helmet:
 
 1. **Prepare → Hollow** ticked, wall 2.5–3 mm.
-2. Support preset **Heavy**: thick, close supports.
+2. In the Supports tab raise **Tip diameter** and **Diameter**: thick, close supports. Save
+   them as a preset if you print more big parts.
 3. **Prepare for printing**. The part ends up tilted, standing on its narrow side, with two drain
    holes near the plate.
 4. Read the console. "every island is supported" and "2 holes open the hollow" are what you want.

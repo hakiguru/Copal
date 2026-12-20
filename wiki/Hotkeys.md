@@ -80,7 +80,6 @@ The snap steps are in the **Layout** tab: 1 mm, 15° and 10 % by default.
 | `Shift`+click (Select tool) | Add a support to the selection |
 | `Delete` | Delete the selected supports |
 | `Ctrl+U` / `Ctrl+Shift+U` | Auto supports / Remove supports |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Light / Medium / Heavy supports |
 | `I` | Check islands |
 | `Ctrl+H` / `Ctrl+Shift+H` | Hollow / Make solid |
 | `Ctrl+J` | Drain holes at the lowest points |

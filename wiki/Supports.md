@@ -4,18 +4,13 @@ in the **Prepare** step, in **4 · Supports** of the tools panel on the left.
 (see [[Prepare]]).
 
 ## Auto supports
-1. Pick a preset: **Light**, **Medium** or **Heavy** (`Ctrl+1` / `2` / `3`). The one in use is
-   outlined.
-
-   | Preset | Tip | Body | How close | Use it for |
-   |---|---|---|---|---|
-   | Light | 0.25 mm | 0.8 mm | far apart | small, light parts; marks come off easily |
-   | Medium | 0.35 mm | 1.0 mm | normal | most models |
-   | Heavy | 0.5 mm | 1.4 mm | close | big, heavy parts and anything that fell off before |
+1. Set how strong the supports are in the **Supports** tab: tip and body diameter, how close they
+   stand. The defaults (tip 0.45 mm, body 1.2 mm) suit most models; big, heavy parts want more.
+   Save your own mix as a preset there (**Supports presets** → name → **Save**).
 
 2. Pick where they go:
-   - **Everywhere** — a full set: islands, lowest points, edges and every overhang steeper than
-     the overhang angle.
+   - **Everywhere** — a full set: islands, the lowest zone that touches down first, the free edges
+     of overhangs and the overhangs the model does not hold itself.
    - **Islands only** — only the points that would print in mid-air. Few supports, for models that
      are mostly self-supporting.
 3. Press **Auto supports** (`Ctrl+U`). With a model selected only that model gets supports,
@@ -23,26 +18,30 @@ in the **Prepare** step, in **4 · Supports** of the tools panel on the left.
    Copal checks the islands and says if all of them are held.
 
 What the generator does, most important first:
-- lifts the model to the lift height (Supports tab) plus the raft,
-- finds **islands** from the layers and supports each one. An island in a tight spot gets a short,
-  thin support, and one with no way down at all gets a short strut to the nearest part of the model,
-- supports the **lowest points** of the model, the very first things that print,
-- lines up supports along **edges**: the free rim of every overhang (a little inside the edge) and
-  ridges that point down,
-- covers the **overhangs** themselves with an even honeycomb grid, denser near the plate where the
-  peel force is highest,
+- lifts the model to the lift height (Supports tab),
+- supports the **lowest zone** of the model, the first 4 mm that touch down: the very first things
+  that print, whatever the mode,
+- finds **islands** from the layers and supports each one. An island in a tight spot gets a
+  full-size support with a shorter tip, and one with no way down at all gets a strut to the
+  nearest part of the model. Islands get a wider tip than other supports,
+- lines up supports along the **free edges** of overhangs (a little inside the edge) and covers
+  the overhangs that are left with an even honeycomb grid, denser near the plate where the peel
+  force is highest. Supports near the plate are thicker: they carry the whole print,
 - bends a support around a part of the model below it, or lets it start on the model when there
   is no way down,
 - lets close supports **share a trunk**: a support next to another leans over and joins it, so
-  there are fewer feet and a smaller raft (**Let close supports share a trunk** in the Supports tab),
+  there are fewer feet and a smaller base (**Let close supports share a trunk** in the Supports tab),
 - makes tall supports thicker, because long thin ones sway,
 - ties the trunks into a **lattice** (see below),
-- puts a base under all feet: a raft, pads or a grid (see below).
+- puts a base under all feet: a raft, pads tied into a net, or nothing (see below).
 
 What it leaves out, so you do not have to cut stubs off the model (0.4):
 - the hidden underside of a part that sits **inside another part**. Models are often made of
   pieces that overlap (a handle pushed into a body, corner guards on a box). Their buried faces
   look down, but they are not a surface, and a support there would only poke out somewhere above,
+- an overhang the model **holds itself**: a ledge with the model right below it, or a wall right
+  beside it that the ledge grows out of, prints without a support. Copal looks for the model below
+  and beside the overhang, straight down and at angles up to 85°,
 - the roof of a **narrow groove or slot** (less than 2.5 mm high): it prints like a short bridge,
 - a **short support from the model to the model** (less than 6 mm): it would leave two marks for
   an overhang that prints well without it. Islands always get their support.
@@ -55,14 +54,14 @@ Choose it in **Prepare → 4 · Supports → Base on the plate** or in the Suppo
 
 | Base | What it is | Good for |
 |---|---|---|
+| **Pads** (the default) | a round pad under each foot, all pads tied together by bars that lie on the plate, like a net | holds almost like a raft with much less resin |
 | **Raft** | one chamfered plate under all feet | the strongest hold, big and heavy parts |
-| **Pads** | a round pad under each foot | less resin, supports come off the plate one by one |
-| **Grid** | pads tied together by bars that lie on the plate, like a net | holds almost like a raft with much less resin |
 | **None** | only the cone feet of the supports | small parts on a well-levelled plate |
 
 Changing the base rebuilds it under the supports that are already there; the supports themselves
-stay. Raft thickness and margin (Supports tab) set the thickness of all three and the size of the
-pads. In the console: `supports.set base=grid` then `supports.base id=1`.
+stay. Raft thickness and margin (Supports tab) set the thickness and the size of the raft. The
+pads follow the base diameter, and the bars are as thick as they are wide: 0.32 × base diameter,
+0.6 mm at least. In the console: `supports.set base=pads` then `supports.base id=1`.
 
 ## Supports hold each other (0.3)
 A single thin support bends. Tied to its neighbours it does not. With **Auto bracing** on (Supports
@@ -82,8 +81,8 @@ that order.
 
 ## Overhangs in numbers (0.3)
 **Overhangs** in the tools panel (or `overhangs` in the console) says how much of the model hangs
-over at the overhang angle: the area, how many separate areas, the lowest points and the length of
-the edges to hold. Faces that lie on the plate do not count, and are no longer red in the 3D view.
+over at the overhang angle: the area, the length of the free edges to hold and how many places
+ask for a support. Faces that lie on the plate do not count, and are no longer red in the 3D view.
 
 ## Placing supports by hand
 Choose the **Add** tool (`A`) and click on the model: a support goes exactly there. It becomes
@@ -132,7 +131,7 @@ holes too. Where a red dot stays, add a support by hand.
 | Support islands | supports under parts of a layer with nothing below |
 | Manual bracing | braces for supports you add by hand |
 | Auto parent | supports join a trunk next to them (automatic ones and ones added by hand) |
-| Base: raft, pads, grid or none; thickness, margin | what the supports stand on |
+| Base: pads, raft or none; thickness, margin | what the supports stand on |
 
 Save your own mix as a preset with the **Supports presets** row.
 
@@ -142,13 +141,13 @@ supports auto all          # auto supports for every model
 supports 1                 # short for: supports auto 1
 supports islands 1         # islands only, model 1
 supports list              # how many supports each model has
-overhangs all              # how much hangs over: area, lowest points, edges
+overhangs all              # how much hangs over: area, free edges, places for supports
 islands all                # check islands
 supports clear 1
 supports.add id=1 x=10 y=-4 z=22     # one support at a point on the model
 supports.remove id=1 sid=4,7
 supports.resize id=1 sid=4 diameter=1.2 tip=0.5
-supports.set base=pads               # raft, pads or grid; raft=false for none
+supports.set base=pads               # pads or raft; raft=false for none
 supports.base id=1                   # rebuild the base under model 1's supports
 ```
 `copal-cli run part.copal supports.auto id=1` does the same without opening the app.

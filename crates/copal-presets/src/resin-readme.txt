@@ -12,7 +12,7 @@ The easiest way to make a file: set the exposure and motion in Copal (Settings â
     color = "Grey"
 
     [[profiles]]
-    printer = "elegoo/saturn-4-ultra-16k"     # `copal-cli printers` lists the ids
+    printer = "my/saturn-4-ultra-16k"          # `copal-cli printers` lists the ids
     layer_height_mm = 0.03
     exposure_s = 1.4
     bottom_layers = 5
@@ -21,12 +21,11 @@ The easiest way to make a file: set the exposure and motion in Copal (Settings â
     source = "my test prints"
 
 Only `[[profiles]]` with a `printer` is required. Everything you leave out gets Copal's default.
-Add one [[profiles]] section per printer. Waits, lift and retract use the names from Copal's
-built-in resins, for example:
+Add one [[profiles]] section per printer. Waits, lift and retract use the names Copal shows in
+Settings â†’ Resin, for example:
 
     rest_after_retract_s = 2.0
     lift_mm = [2.0, 1.0]          # two-stage lift: first stage, second stage (mm)
     lift_speed = [45.0, 180.0]    # mm/min
 
-A file with the same `id` as a built-in resin (for example id = "anycubic/abs-like-pro-2-grey")
-replaces the built-in one. Without an id the resin is "my/<file name>".
+Every resin in the list comes from this folder. Without an id the resin is "my/<file name>".

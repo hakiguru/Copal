@@ -203,12 +203,12 @@ and match or beat the recorded Lychee results.
 
 ---
 
-## 0.7 — Database and formats
+## 0.7 — More formats
 
 - [ ] Tier 2 file formats from `docs/FORMATS.md`, writers and readers
 - [ ] Encrypted `.ctb` versions
-- [ ] 30+ printer presets from manufacturer specs
-- [ ] 50+ resin starting points from manufacturer exposure charts
+- [ ] 30+ printer files from manufacturer specs in `contrib/presets/`
+- [ ] 50+ resin starting points from manufacturer exposure charts in `contrib/presets/`
 - [ ] Preset browser with search and filters
 - [ ] Community flow: printer test reports and resin calibration results → presets marked "verified"
 

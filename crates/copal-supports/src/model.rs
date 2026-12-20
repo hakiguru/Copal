@@ -55,7 +55,7 @@ pub struct Brace {
     pub diameter: f32,
 }
 
-/// All supports of one object, plus its raft.
+/// All supports of one object, plus its base on the plate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SupportSet {
     pub supports: Vec<Support>,
@@ -67,14 +67,19 @@ pub struct SupportSet {
     /// What kind of base the supports stand on (see [`SupportSet::rebuild_base`]).
     #[serde(default)]
     pub base: BaseKind,
-    /// Round pads on the plate (relative XY of their centers), for pads and grid bases.
+    /// Round pads on the plate (relative XY of their centers). Only projects saved before
+    /// the lattice base have them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pads: Vec<Vec2>,
     #[serde(default)]
     pub pad_diameter: f32,
-    /// Bars that lie on the plate between pads, for a grid base (relative XY of their ends).
+    /// Bars that lie on the plate between the feet: the lattice that ties the supports into
+    /// one piece (relative XY of their ends).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bars: Vec<[Vec2; 2]>,
+    /// Height of the bars of the lattice. 0 in old projects (they use the raft thickness).
+    #[serde(default)]
+    pub bar_height: f32,
     pub raft_thickness: f32,
     pub base_diameter: f32,
     /// Height of the cone foot on the plate or raft.
@@ -92,6 +97,7 @@ impl Default for SupportSet {
             pads: Vec::new(),
             pad_diameter: 0.0,
             bars: Vec::new(),
+            bar_height: 0.0,
             raft_thickness: 1.0,
             base_diameter: 2.5,
             base_height: 0.8,
@@ -109,14 +115,15 @@ impl SupportSet {
         self.supports.iter().find(|s| s.id == id)
     }
 
-    /// Is there a base (raft or pads) under the supports?
+    /// Is there a base (raft, pads or lattice) under the supports?
     pub fn has_base(&self) -> bool {
-        !self.raft.is_empty() || !self.pads.is_empty()
+        !self.raft.is_empty() || !self.pads.is_empty() || !self.bars.is_empty()
     }
 
-    /// Height of the raft or pad top (0 without a base).
+    /// Height of the raft or pad top (0 without one). The feet of a lattice base stand on
+    /// the plate itself.
     pub fn raft_top(&self) -> f32 {
-        if self.has_base() {
+        if !self.raft.is_empty() || !self.pads.is_empty() {
             self.raft_thickness
         } else {
             0.0
@@ -154,8 +161,8 @@ impl SupportSet {
     /// Recomputes the base under all plate feet:
     ///
     /// - a raft: the convex hull of the feet, grown by the base radius and `margin`;
-    /// - pads: a round pad under each foot, half again as wide as the foot and `margin` more;
-    /// - a grid: pads tied by bars to their nearest neighbours, so the base is one piece.
+    /// - pads: small cone feet on the plate, tied by a lattice of thin bars into one piece.
+    ///   It holds the supports together with little resin.
     pub fn rebuild_base(&mut self, kind: Option<BaseKind>, margin: f32) {
         self.raft.clear();
         self.pads.clear();
@@ -164,10 +171,14 @@ impl SupportSet {
             return;
         };
         self.base = kind;
-        let feet: Vec<Vec2> = self
-            .plate_feet()
-            .map(|s| s.column_top().truncate())
-            .collect();
+        // One place per foot: supports that joined a trunk stand on the same spot.
+        let mut feet: Vec<Vec2> = Vec::new();
+        for s in self.plate_feet() {
+            let c = s.column_top().truncate();
+            if !feet.iter().any(|f| f.distance(c) < 0.05) {
+                feet.push(c);
+            }
+        }
         match kind {
             BaseKind::Raft => {
                 let r = self.base_diameter / 2.0 + margin;
@@ -181,18 +192,24 @@ impl SupportSet {
                 self.raft = convex_hull(pts);
             }
             BaseKind::Pads | BaseKind::Grid => {
-                self.pad_diameter = self.base_diameter * 1.5 + margin.min(2.0);
-                self.pads = feet.clone();
-                if kind == BaseKind::Grid {
-                    self.bars = grid_bars(&feet, self.base_diameter * 6.0 + 6.0);
-                }
+                self.bar_height = self.bar_width();
+                self.bars = lattice_bars(&feet, LATTICE_REACH);
             }
         }
     }
 
-    /// Width of the bars of a grid base.
+    /// Width of the bars of the lattice.
     pub fn bar_width(&self) -> f32 {
-        (self.base_diameter * 0.5).max(1.0)
+        (self.base_diameter * 0.32).max(0.6)
+    }
+
+    /// Height of the bars of the lattice.
+    pub fn bar_thickness(&self) -> f32 {
+        if self.bar_height > 0.0 {
+            self.bar_height
+        } else {
+            self.raft_thickness
+        }
     }
 
     /// Lowest point of the supports relative to the object, for checks.
@@ -213,20 +230,38 @@ pub struct DrainHole {
     pub depth: f32,
 }
 
-/// Bars for a grid base: every foot to its three nearest neighbours within `reach`, plus the
-/// shortest bars that join all groups into one piece (a spanning tree), whatever the distance.
-pub fn grid_bars(feet: &[Vec2], reach: f32) -> Vec<[Vec2; 2]> {
+/// Longest bar of the lattice between neighbours, mm. Longer bars only join groups of feet
+/// that stand further apart.
+pub const LATTICE_REACH: f32 = 12.0;
+
+/// Bars of the lattice base: every foot to its nearest neighbours, so the feet become one
+/// piece. Bars are at most `reach` long, except the few that join groups standing further
+/// apart.
+pub fn lattice_bars(feet: &[Vec2], reach: f32) -> Vec<[Vec2; 2]> {
     let n = feet.len();
     if n < 2 {
         return Vec::new();
     }
+    // Pairs within reach, found through a grid so big sets stay quick.
+    let cell = reach.max(1e-3);
+    let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
     let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
-    for i in 0..n {
-        for j in i + 1..n {
-            pairs.push((feet[i].distance(feet[j]), i, j));
+    for (i, p) in feet.iter().enumerate() {
+        let (cx, cy) = ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for &j in cells.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                    let d = p.distance(feet[j]);
+                    if d <= reach {
+                        pairs.push((d, j, i));
+                    }
+                }
+            }
         }
+        cells.entry((cx, cy)).or_default().push(i);
     }
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Shortest first; a fixed order, so the same feet always give the same lattice.
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(p: &mut [usize], mut x: usize) -> usize {
         while p[x] != x {
@@ -236,23 +271,54 @@ pub fn grid_bars(feet: &[Vec2], reach: f32) -> Vec<[Vec2; 2]> {
         x
     }
     let mut degree = vec![0u8; n];
-    let mut chosen = std::collections::BTreeSet::new();
-    // The spanning tree first: the base must be one piece.
-    for &(_, i, j) in &pairs {
-        let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+    let mut chosen: std::collections::BTreeSet<(usize, usize)> = Default::default();
+    let tie = |parent: &mut [usize],
+               degree: &mut [u8],
+               chosen: &mut std::collections::BTreeSet<(usize, usize)>,
+               i: usize,
+               j: usize| {
+        let (a, b) = (find(parent, i), find(parent, j));
         if a != b {
             parent[a] = b;
-            chosen.insert((i, j));
-            degree[i] += 1;
-            degree[j] += 1;
+        }
+        chosen.insert((i.min(j), i.max(j)));
+        degree[i] += 1;
+        degree[j] += 1;
+    };
+    // 1. The spanning tree: the base must be one piece.
+    for &(_, i, j) in &pairs {
+        if find(&mut parent, i) != find(&mut parent, j) {
+            tie(&mut parent, &mut degree, &mut chosen, i, j);
         }
     }
-    // Then short bars that close the net, so it does not bend.
-    for &(d, i, j) in &pairs {
-        if d > reach {
-            break;
+    // 2. Groups further apart than `reach`: join each pair of groups by its closest feet.
+    if (1..n).any(|i| find(&mut parent, i) != find(&mut parent, 0)) {
+        let group: Vec<usize> = (0..n).map(|i| find(&mut parent, i)).collect();
+        let mut closest: std::collections::BTreeMap<(usize, usize), (f32, usize, usize)> =
+            Default::default();
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (group[i].min(group[j]), group[i].max(group[j]));
+                if a == b {
+                    continue;
+                }
+                let d = feet[i].distance(feet[j]);
+                if closest.get(&(a, b)).is_none_or(|(best, _, _)| d < *best) {
+                    closest.insert((a, b), (d, i, j));
+                }
+            }
         }
-        if (degree[i] < 3 || degree[j] < 3) && chosen.insert((i, j)) {
+        let mut links: Vec<(f32, usize, usize)> = closest.into_values().collect();
+        links.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (_, i, j) in links {
+            if find(&mut parent, i) != find(&mut parent, j) {
+                tie(&mut parent, &mut degree, &mut chosen, i, j);
+            }
+        }
+    }
+    // 3. Short bars that close the net, so it does not bend.
+    for &(_, i, j) in &pairs {
+        if (degree[i] < 3 || degree[j] < 3) && chosen.insert((i.min(j), i.max(j))) {
             degree[i] += 1;
             degree[j] += 1;
         }
@@ -296,7 +362,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_grid_base_is_one_piece() {
+    fn a_lattice_base_is_one_piece() {
         // Two groups of feet far apart and a stray one.
         let mut feet = Vec::new();
         for i in 0..4 {
@@ -306,7 +372,7 @@ mod tests {
             }
         }
         feet.push(Vec2::new(30.0, 40.0));
-        let bars = grid_bars(&feet, 21.0);
+        let bars = lattice_bars(&feet, LATTICE_REACH);
         // Joined: walk the bars from the first foot and reach every foot.
         let mut seen = vec![false; feet.len()];
         let mut stack = vec![0];
@@ -325,6 +391,14 @@ mod tests {
         assert!(seen.iter().all(|s| *s));
         // A net, not just a chain: more bars than a tree.
         assert!(bars.len() > feet.len());
+        // Bars between neighbours are short; only the ones that join the groups are long.
+        let long = bars
+            .iter()
+            .filter(|[a, b]| a.distance(*b) > LATTICE_REACH + 1e-3)
+            .count();
+        assert!(long <= 2, "{long} long bars");
+        // The same feet, the same lattice.
+        assert_eq!(lattice_bars(&feet, LATTICE_REACH), bars);
     }
 
     #[test]
@@ -354,15 +428,28 @@ mod tests {
             diameter: 1.0,
             manual: false,
         });
+        let other = set.push(Support {
+            id: 0,
+            tip: Vec3::new(6.0, 0.0, 5.0),
+            normal: -Vec3::Z,
+            joint: Vec3::new(6.0, 0.0, 3.0),
+            knee: None,
+            foot: Foot::Plate,
+            tip_diameter: 0.3,
+            diameter: 1.0,
+            manual: false,
+        });
         set.rebuild_raft(true, 2.0);
         assert!(set.raft.len() >= 8);
         set.rebuild_base(Some(BaseKind::Pads), 2.0);
-        assert!(set.raft.is_empty() && set.pads.len() == 1 && set.has_base());
+        // Small feet on the plate and a bar between them.
+        assert!(set.raft.is_empty() && set.pads.is_empty() && set.bars.len() == 1);
+        assert!(set.has_base() && set.raft_top() == 0.0);
         set.rebuild_raft(true, 2.0);
-        assert_eq!(set.pads.len(), 1, "the kind of base stays");
+        assert_eq!(set.bars.len(), 1, "the kind of base stays");
         let json = serde_json::to_string(&set).unwrap();
         let back: SupportSet = serde_json::from_str(&json).unwrap();
         assert_eq!(back, set);
-        assert_eq!(set.remove(&[id]), 1);
+        assert_eq!(set.remove(&[id, other]), 2);
     }
 }

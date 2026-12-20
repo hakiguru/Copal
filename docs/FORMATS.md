@@ -26,8 +26,11 @@ for inspection and conversion.
   Ultra 16K: layer 20 is the same F, same way round; the only difference is a 2-pixel (0.028 mm)
   shift in X from where each slicer centers the model. Compared with
   `copal-cli inspect --layer 20 --png`. The format becomes *stable* after a real print.
+- `tools/goocheck` (Go, standard library only) reads a `.goo` file without the Rust writer and
+  checks its structure, the exposures, the resin volume and, with `-islands`, that every part of
+  a layer stands on the layer below.
 
-### Tier 2 — big database release (0.7)
+### Tier 2 — more formats (0.7)
 
 | Format | Used by |
 |---|---|

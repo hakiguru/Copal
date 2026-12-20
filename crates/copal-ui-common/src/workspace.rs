@@ -216,16 +216,12 @@ impl Default for Workspace {
     }
 }
 
-/// The printer new projects start with.
-pub const DEFAULT_PRINTER: &str = "elegoo/saturn-4-ultra-16k";
-
 impl Workspace {
     pub fn new(settings: Settings) -> Self {
         copal_core::set_library(copal_core::load_user_library());
-        let mut session = Session::new(Document::new("Untitled"));
-        let _ = session.run_line(&format!("project.set_printer printer={DEFAULT_PRINTER}"));
-        // A fresh project is not "changed".
-        let session = Session::new(session.doc.clone());
+        // A new project starts without a printer: the ones built in are untested, and a
+        // personal printer is added in a few seconds (Settings → Print → My printer).
+        let session = Session::new(Document::new("Untitled"));
         let mut ws = Self {
             shell: Shell::new(session),
             settings,
@@ -273,6 +269,19 @@ impl Workspace {
                 copal_core::VERSION
             ),
         );
+        // Personal printers and resins live in their own folders. They are made at start-up,
+        // so someone who looks for them finds them.
+        if let Some(user) = copal_core::user_presets() {
+            for (kind, what) in [
+                (copal_core::presets::Kind::Printer, "Your printers"),
+                (copal_core::presets::Kind::Resin, "Your resins"),
+            ] {
+                match user.ensure_folder(kind) {
+                    Ok(dir) => ws.log(LineKind::Info, format!("{what}: {}", dir.display())),
+                    Err(e) => ws.log(LineKind::Error, e.to_string()),
+                }
+            }
+        }
         ws
     }
 
@@ -921,17 +930,6 @@ impl Workspace {
                 self.check_islands();
             }
         }
-        for (id, name) in [
-            ("supports_light", "light"),
-            ("supports_medium", "medium"),
-            ("supports_heavy", "heavy"),
-        ] {
-            if on(id) {
-                self.step = Step::Prepare;
-                self.run(&format!("presets load supports {name}"));
-            }
-        }
-
         // The selected model.
         let delete = on("delete") && !typing;
         let layout = self.doc().settings.layout;

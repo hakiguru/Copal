@@ -16,7 +16,14 @@ never touch them. Each folder has a `README.txt` with the file format.
 in the Resin tab (resins) opens them.
 
 ### Add a printer
-The easy way:
+The quickest way: **Settings → Print → My printer → Add a printer by its numbers**. Type the
+brand, the model, the screen resolution in pixels, the size of the display area in mm, the build
+height and the file format, tick what applies, and press **Add printer**. Copal writes the file to
+your printer folder and selects the printer. In the console:
+
+    presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm> format=<ext> [mirror_x=true|false] [mirror_y=true|false] [tsmc=true|false]
+
+The other way:
 1. Choose a printer close to yours.
 2. **Settings → Print → My printer**: type a name and press **Save as my printer**
    (console: `presets save printer <name>`).
@@ -41,9 +48,13 @@ height_mm = 220.0
 format = "goo"
 ```
 
-A printer without an `id` is `my/<file name>`. A file with the `id` of a built-in printer replaces
-the built-in one. Copal writes `.goo` files today: a printer with another format can be laid out
+A printer without an `id` is `my/<file name>`. Copal writes `.goo` files today: a printer with another format can be laid out
 and prepared, and exports as soon as Copal learns that format.
+
+### Ready-made files in the repository
+[`contrib/presets`](https://github.com/hakiguru/Copal/tree/main/contrib/presets) holds
+ready-made files that are not part of Copal, starting with the project owner's printer and resin. Add them with
+**Import file…**, drop them on the window, or copy them into the folders above.
 
 ### Add a resin
 Set the exposure and motion, then **Settings → Resin → My resin → Save as my resin**.
@@ -56,11 +67,11 @@ folder. A broken file is named in the console with the reason.
 
 **Delete** next to **Save as my printer** removes the file of the personal printer you have chosen.
 
-## Share with the project *(0.7)*
-The built-in database is open too.
+## Share with the project
+The project's collection of printer and resin files is open too: `contrib/presets/`.
 
 ### Add a printer
-1. Take your printer file, or copy one from `presets/printers/` in the
+1. Take your printer file, or copy one from `contrib/presets/printers/` in the
    [repository](https://github.com/hakiguru/Copal).
 2. Fill in the screen resolution, display size, build height and file format from the
    **manufacturer's spec page**. Put the link in `[sources]`.

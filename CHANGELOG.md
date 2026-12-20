@@ -3,6 +3,20 @@
 All notable changes to Copal. Newest first.
 Each version here is also published as a GitHub Release.
 
+## 0.4.2
+
+Orientation looks at the supports first, supports go only where they are needed, and nothing comes with the program: no printers, no resins, no support presets.
+
+- Auto orientation counts the supports a pose would need before anything else. A cube ends up on a corner, not on a big face that hangs over
+- A ledge with the model right under it or right beside it gets no support
+- Supports near the plate are thicker. A support that does not fit in a tight spot gets a full-size body with a shorter tip instead of a thin one
+- The pads under the supports are joined by bars on the plate, like a net. Pads are the default base now; Raft and None stay
+- Add a printer by typing its numbers: Settings → Print → My printer → "Add a printer by its numbers". The same works in the console with `presets add printer`
+- The folders for your printers and resins are created when Copal starts, and the console prints where they are
+- The owner's Saturn 4 Ultra 16K and Anycubic ABS-Like Pro 2 Grey moved out of the program into `contrib/presets/`
+- Fixed: one-pixel specks on the walls of engraved pockets no longer count as islands
+- Fixed: a print file no longer ends with a blank layer
+
 ## 0.4.1
 
 The layer slider shows what the printer prints: a cut model is no longer an empty shell.

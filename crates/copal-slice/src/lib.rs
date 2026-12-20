@@ -195,10 +195,12 @@ impl Slicer {
             .iter()
             .flat_map(|t| t.iter().map(|v| v.z))
             .fold(0.0f32, f32::max);
+        // A layer is cut at its middle, so the layers are the ones whose middle is inside the
+        // model. Counting up to the top would end the file with a blank layer.
         let layers = if triangles.is_empty() {
             0
         } else {
-            (top / layer_height).ceil().max(1.0) as u32
+            (top / layer_height + 0.5).floor().max(1.0) as u32
         };
         let nb = (top / BUCKET_MM).floor() as usize + 1;
         let mut buckets = vec![Vec::new(); nb];
@@ -730,6 +732,16 @@ mod tests {
         assert_eq!(my.0.len(), 100 * 50);
         assert_eq!(my.0[40 * 100 + 20], 255);
         assert_eq!(plain.0[10 * 100 + 20], 255);
+    }
+
+    #[test]
+    fn the_last_layer_is_never_blank() {
+        // 1 mm high with 0.3 mm layers: a fourth layer would be cut above the top.
+        let s = Slicer::new(cube(Vec3::ZERO, Vec3::ONE), raster(), 0.3, 1);
+        assert_eq!(s.layer_count(), 3);
+        for i in 0..s.layer_count() {
+            assert!(s.layer_image(i).1.lit_pixels > 0.0, "layer {i} is blank");
+        }
     }
 
     #[test]

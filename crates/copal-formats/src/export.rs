@@ -585,14 +585,22 @@ mod tests {
     use copal_core::Session;
     use std::io::BufReader;
 
+    /// Copal ships no printers: tests that need one put it in the library.
+    fn test_library() -> copal_core::presets::Library {
+        let mut lib = copal_core::presets::Library::default();
+        lib.printers.push(copal_core::presets::test_printer());
+        lib
+    }
+
     #[test]
     fn exports_a_cube_that_reads_back() {
+        copal_core::set_library(test_library());
         let dir = tempfile::tempdir().unwrap();
         let mut s = Session::new(Document::new("cube test"));
         s.run_script(
-            "project.set_printer printer=elegoo/saturn-4-ultra-16k\n\
-             project.set_resin resin=anycubic/abs-like-pro-2-grey\n\
-             print.set layer_height_mm=0.05 anti_aliasing=1\n\
+            "project.set_printer printer=my/test-printer\n\
+             print.set layer_height_mm=0.05 anti_aliasing=1 exposure_s=1.4 \
+             bottom_exposure_s=29 bottom_lift_mm=3,0 bottom_lift_speed=35,35\n\
              object.add_cube size=2",
         )
         .unwrap();
@@ -619,15 +627,15 @@ mod tests {
 
         let mut f = crate::goo::GooFile::open(BufReader::new(File::open(&path).unwrap())).unwrap();
         assert_eq!(f.header.layer_count, 40);
-        assert_eq!(f.header.printer_name, "Elegoo Saturn 4 Ultra 16K");
-        assert_eq!(f.header.profile_name, "ABS-Like Resin Pro 2 Grey 50u");
+        assert_eq!(f.header.printer_name, "Test Printer");
+        assert_eq!(f.header.profile_name, "Custom 50u");
         assert!((f.header.volume_mm3 - 8.0).abs() < 0.5);
         let (def, img) = f.layer(10).unwrap();
         assert!((def.z_mm - 0.55).abs() < 1e-5);
         assert_eq!(def.exposure_s, 1.4);
-        // 2 mm at 14 µm ≈ 143 pixels wide, and about 2 / (118.37/6230) ≈ 105 rows high.
+        // The test screen has 20 µm pixels, so a 2 mm cube is 100 × 100 pixels.
         let lit = img.iter().filter(|p| **p == 255).count();
-        assert!((lit as f32 - 142.86 * 105.26).abs() < 400.0, "{lit}");
+        assert!((lit as f32 - 100.0 * 100.0).abs() < 400.0, "{lit}");
         let (def0, _) = f.layer(0).unwrap();
         assert_eq!(def0.exposure_s, 29.0);
         assert_eq!(def0.lift[0], (3.0, 35.0));
@@ -635,9 +643,10 @@ mod tests {
 
     #[test]
     fn refuses_models_off_the_plate_and_cancels_cleanly() {
+        copal_core::set_library(test_library());
         let dir = tempfile::tempdir().unwrap();
         let mut s = Session::new(Document::new("x"));
-        s.run_script("project.set_printer printer=elegoo/saturn-4-ultra-16k\nobject.add_cube size=5\nobject.move id=1 x=200")
+        s.run_script("project.set_printer printer=my/test-printer\nobject.add_cube size=5\nobject.move id=1 x=200")
             .unwrap();
         let path = dir.path().join("x.goo");
         let err = export(&s.doc, &path, &|_| {}, &AtomicBool::new(false)).unwrap_err();

@@ -50,7 +50,7 @@ All icons, art and wording are our own.
   - *2 · Hollow:* wall thickness, Hollow / Make solid.
   - *3 · Drain holes:* Auto holes / Remove, Add by click with diameter, and a status line from
     `hole_check` (red when a hollow is closed or a hole is blind).
-  - *4 · Supports:* preset (Light / Medium / Heavy, the one in use outlined), where (Everywhere /
+  - *4 · Supports:* where (Everywhere /
     Islands only), Auto supports, the View / Select / Add tools, join and brace switches for
     supports added by hand, size and delete for selected supports, Check islands / Overhangs /
     Remove. The island check runs by itself after auto supports.
@@ -149,7 +149,6 @@ the console has the focus; Ctrl keys and F-keys still work.
 | `V` / `B` / `A` / `H` (Prepare) | View / select supports / add support / add hole |
 | `Delete` (Prepare) | Delete the selected supports |
 | `Ctrl+U` / `Ctrl+Shift+U` | Auto supports / remove supports |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` (Prepare) | Light / medium / heavy supports |
 | `I` (Prepare) | Check islands |
 | `Ctrl+H` / `Ctrl+Shift+H` | Hollow / make solid |
 | `Ctrl+J` | Auto drain holes |

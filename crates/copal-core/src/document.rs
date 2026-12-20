@@ -175,9 +175,9 @@ pub struct ProjectSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     pub name: String,
-    /// Printer preset id, e.g. `elegoo/saturn-4-ultra-16k`.
+    /// Printer preset id, e.g. `my/saturn-4-ultra-16k`.
     pub printer: Option<String>,
-    /// Resin preset id, e.g. `anycubic/abs-like-pro-2-grey`.
+    /// Resin preset id, e.g. `my/grey-30um`.
     pub resin: Option<String>,
     pub settings: ProjectSettings,
     pub(crate) objects: Vec<SceneObject>,

@@ -181,18 +181,17 @@ pub fn build_mesh(set: &SupportSet, position: Vec3) -> SupportMesh {
         raft(m, &outline, set.raft_thickness);
     }
     let w = set.bar_width() / 2.0;
+    let bar_height = set.bar_thickness();
     for [a, b] in &set.bars {
         let d = (*b - *a).normalize_or_zero();
         if d == Vec2::ZERO {
             continue;
         }
         let side = d.perp() * w;
-        let (a, b) = (*a + shift, *b + shift);
-        raft(
-            m,
-            &[a - side, b - side, b + side, a + side],
-            set.raft_thickness,
-        );
+        // A little longer than the distance between the feet, so the bar ends inside the
+        // cones the feet stand on.
+        let (a, b) = (*a - d * w + shift, *b + d * w + shift);
+        raft(m, &[a - side, b - side, b + side, a + side], bar_height);
     }
     out
 }
