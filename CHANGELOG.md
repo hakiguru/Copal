@@ -3,7 +3,7 @@
 All notable changes to Copal. Newest first.
 Each version here is also published as a GitHub Release.
 
-## 0.5.0
+## 0.4.3
 
 Supports come in three levels and can be edited by hand, Preferences are now Settings with many more settings, and one command removes the program.
 

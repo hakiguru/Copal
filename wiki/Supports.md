@@ -8,7 +8,7 @@ in the **Prepare** step, in **4 · Supports** of the tools panel on the left.
    stand. The defaults (tip 0.45 mm, body 1.2 mm) suit most models; big, heavy parts want more.
    Save your own mix as a preset there (**Supports presets** → name → **Save**).
 
-2. Pick the **level** — how many supports and where (0.5):
+2. Pick the **level** — how many supports and where (0.4.3):
 
    | Level | Where supports go |
    |---|---|
