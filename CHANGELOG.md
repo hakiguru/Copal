@@ -3,6 +3,23 @@
 All notable changes to Copal. Newest first.
 Each version here is also published as a GitHub Release.
 
+## 0.4.4
+
+The interface is in English and Russian now, drain holes are placed from the shape of the hollow, every step of Prepare has a checkbox, and export refuses what no printer could print.
+
+- Russian interface: the windows, menus, hints and dialogs of Copal and Copal Lite. The language is chosen in Settings → Look (Auto, English, Русский) and switches at once. The console, the CLI, the names of commands and the reasons why a preset file was not read stay English
+- Drain holes from the shape of the hollow: every pool of resin gets a hole at its lowest point, big pools a second one for air, and a hole is placed only where it opens the hollow over its whole width and stays inside the model. Holes placed by click stay. `holes.auto` takes `max` instead of `count`
+- A checkbox in front of every step of Prepare says whether "Prepare for printing" runs it. A step shows a loading sign while it works, then a green tick or a red cross
+- Two sliders in Prepare: how far the supports stay from the model, and how deep their tips sit in it
+- A support is one swept tube: a ball or flat tip, a break point where the tip snaps off, a body that tapers to the foot, a cone foot with its own height
+- A support keeps clear of the model along its whole length, tested exactly, so none is driven through a thin wall
+- The island check no longer takes a sharp corner or a sliver thinner than a pixel for an island, so it gets no support that holds nothing
+- Export writes no file when the print settings could not be printed (layer height out of range, no exposure, no light, a stage that moves at speed 0), or when the printer reads another version of the file format
+- A printer file holds the screen, the build height and the file format with its version, and nothing else; old files still load. The README in the printer and resin folders is rewritten when its text has changed
+- A Lychee preset (`.lyr`) is refused with the reason: it is encrypted and Copal does not break that
+- With no printer or no resin, the lists in the top bar say "Add a new printer" / "Add a new resin" and lead to the place where one is added
+- `.goo` is stable: a file sliced by Copal printed correctly on a real printer
+
 ## 0.4.3
 
 Supports come in three levels and can be edited by hand, Preferences are now Settings with many more settings, and one command removes the program.

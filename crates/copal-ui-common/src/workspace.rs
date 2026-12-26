@@ -17,6 +17,7 @@ use crate::camera::Camera;
 use crate::files::{FileDialog, Purpose};
 use crate::gizmo;
 use crate::render::Renderer;
+use crate::t;
 use crate::view3d::{LayerPreview, ViewDrag};
 
 /// The three workflow steps, like the big tabs in Lychee.
@@ -36,6 +37,15 @@ impl Step {
         (Step::Prepare, "Prepare"),
         (Step::Export, "Export"),
     ];
+
+    /// The id of the step's name in `locales/*/workspace.ftl`, for `t!`.
+    pub fn label_id(self) -> &'static str {
+        match self {
+            Step::Layout => "workspace-step-layout",
+            Step::Prepare => "workspace-step-prepare",
+            Step::Export => "workspace-step-export",
+        }
+    }
 }
 
 /// Tabs of the right panel: one per kind of settings.
@@ -58,6 +68,18 @@ impl SettingsTab {
         (SettingsTab::Supports, "Supports"),
         (SettingsTab::Hollow, "Hollow"),
     ];
+
+    /// The id of the tab's name in `locales/*/workspace.ftl`, for `t!`.
+    pub fn label_id(self) -> &'static str {
+        match self {
+            SettingsTab::Object => "workspace-tab-object",
+            SettingsTab::Resin => "workspace-tab-resin",
+            SettingsTab::Print => "workspace-tab-print",
+            SettingsTab::Layout => "workspace-tab-layout",
+            SettingsTab::Supports => "workspace-tab-supports",
+            SettingsTab::Hollow => "workspace-tab-hollow",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +114,10 @@ pub const APP_HELP: &[(&str, &str)] = &[
     ),
     ("step", "step layout|prepare|export  go to a workflow step"),
     (
+        "tab",
+        "tab object|resin|print|layout|supports|hollow  open a settings tab and light up the settings panel (print: your printers, resin: your resins)",
+    ),
+    (
         "tool",
         "tool move|rotate|scale | tool view|select|add|erase|hole  pick the handles (Layout) or the click tool (Prepare)",
     ),
@@ -103,7 +129,7 @@ pub const APP_HELP: &[(&str, &str)] = &[
 
 /// Names of the app-only console commands.
 pub const APP_COMMANDS: &[&str] = &[
-    "clear", "hotkeys", "panel", "select", "step", "tool", "view",
+    "clear", "hotkeys", "panel", "select", "step", "tab", "tool", "view",
 ];
 
 /// Words that can follow an app-only command, for Tab completion.
@@ -115,6 +141,7 @@ pub fn app_arguments(line: &str) -> Vec<String> {
         "settings" => &["window"],
         "select" => &["next", "prev", "none"],
         "step" => &["layout", "prepare", "export"],
+        "tab" => &["object", "resin", "print", "layout", "supports", "hollow"],
         "tool" => &[
             "move", "rotate", "scale", "view", "select", "add", "erase", "hole",
         ],
@@ -207,6 +234,8 @@ pub struct Workspace {
     pub(crate) history_textures: std::collections::HashMap<String, egui::TextureHandle>,
     pub(crate) history_note: std::collections::HashMap<String, String>,
     pub(crate) framed: bool,
+    /// When the settings panel was last lit up to show where something is added.
+    pub(crate) preset_flash: Option<std::time::Instant>,
     pub(crate) preset_name: String,
     pub(crate) resins: crate::resins::ResinState,
     pub(crate) prep: crate::prep::PrepState,
@@ -220,6 +249,7 @@ impl Default for Workspace {
 
 impl Workspace {
     pub fn new(settings: Settings) -> Self {
+        crate::i18n::set_language(settings.language);
         copal_core::set_library(copal_core::load_user_library());
         // A new project starts without a printer: the ones built in are untested, and a
         // personal printer is added in a few seconds (Settings → Print → My printer).
@@ -262,6 +292,7 @@ impl Workspace {
             history_textures: Default::default(),
             history_note: Default::default(),
             framed: false,
+            preset_flash: None,
             preset_name: String::new(),
             resins: Default::default(),
             prep: Default::default(),
@@ -397,7 +428,7 @@ impl Workspace {
                 }
                 return;
             }
-            "step" | "select" | "view" | "tool" | "panel" => {
+            "step" | "select" | "view" | "tool" | "panel" | "tab" => {
                 if let Err(usage) = self.app_command(head, rest) {
                     self.log(LineKind::Error, format!("usage: {usage}"));
                 }
@@ -487,6 +518,18 @@ impl Workspace {
                     _ => return Err(usage),
                 };
             }
+            "tab" => {
+                let tab = match what {
+                    "object" => SettingsTab::Object,
+                    "resin" => SettingsTab::Resin,
+                    "print" | "printer" => SettingsTab::Print,
+                    "layout" => SettingsTab::Layout,
+                    "supports" => SettingsTab::Supports,
+                    "hollow" => SettingsTab::Hollow,
+                    _ => return Err(usage),
+                };
+                self.show_preset_tab(tab, true);
+            }
             "select" => match what {
                 "" | "none" => self.selected = None,
                 "next" => self.select_next(true),
@@ -566,6 +609,18 @@ impl Workspace {
         Ok(())
     }
 
+    /// Opens a settings tab and makes sure the settings panel is there. With `flash`, the panel
+    /// is outlined in orange for a few seconds, so the eye finds it.
+    pub fn show_preset_tab(&mut self, tab: SettingsTab, flash: bool) {
+        self.tab = tab;
+        let mut panels = self.settings.panels;
+        panels.settings = true;
+        self.set_panels(panels);
+        if flash {
+            self.preset_flash = Some(std::time::Instant::now());
+        }
+    }
+
     /// Selects the next (or previous) model in the list, going round at the ends.
     pub fn select_next(&mut self, forward: bool) {
         let ids: Vec<ObjectId> = self.doc().objects().iter().map(|o| o.id).collect();
@@ -608,6 +663,7 @@ impl Workspace {
         }
         self.settings = settings;
         self.settings_changed = true;
+        crate::i18n::set_language(self.settings.language);
         if let Err(e) = self.settings.save() {
             self.log(LineKind::Error, format!("could not save settings: {e}"));
         }
@@ -673,16 +729,19 @@ impl Workspace {
         // "The file is there. Overwrite it?"
         if let Some(path) = self.pending_overwrite.clone() {
             let mut answer = None;
-            egui::Window::new("Overwrite the file?")
+            egui::Window::new(t!("workspace-overwrite-the-file"))
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label(format!("{} already exists.", path.display()));
+                    ui.label(t!(
+                        "workspace-already-exists",
+                        "path" => path.display().to_string()
+                    ));
                     ui.horizontal(|ui| {
-                        if ui.button("Overwrite").clicked() {
+                        if ui.button(t!("workspace-overwrite")).clicked() {
                             answer = Some(true);
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t!("cancel")).clicked() {
                             answer = Some(false);
                         }
                     });
@@ -849,7 +908,7 @@ impl Workspace {
             }
             _ => {
                 self.log(LineKind::Error, "the export stopped unexpectedly");
-                self.last_export = Some(Err("the export stopped unexpectedly".into()));
+                self.last_export = Some(Err(t!("workspace-the-export-stopped-unexpectedly")));
             }
         }
     }

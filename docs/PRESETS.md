@@ -3,6 +3,8 @@
 Presets are plain TOML files. Copal ships none: every printer, resin and settings preset is a
 file in your config folder, and updates never touch it. A file someone shared is added by hand:
 **Settings → Print → My printer → Import file…**, or drop the file on the window.
+Planned for 0.6: a community presets section on GitHub where anyone can upload a printer or resin
+file. Copal itself stays free of built-in presets.
 
 ## Where the data comes from
 
@@ -43,10 +45,12 @@ A resin gets the id `my/<name>` and shows up in the resin list. Loading a preset
 - `UserPresets::signature` hashes names, sizes and times of the folder; the apps poll it every
   1.5 s and reload the library on change (`copal_core::reload_user_library`), so files copied into
   the folder show up while Copal runs. Unreadable files are reported, never silently dropped.
-- `ensure_folder` writes a `README.txt` with the format (`copal-presets/src/resin-readme.txt`).
+- `ensure_folder` writes a `README.txt` with the format (`copal-presets/src/resin-readme.txt`) and
+  rewrites it when its text has changed, so a folder never keeps an old copy.
 - Import: `presets import <file.toml>` (console, `copal-cli presets import`), **Import file…** in the
   Resin tab, or drop the file on the window. Lychee `.lyr` files are encrypted and not supported;
-  we do not break that encryption (`docs/RESEARCH.md`).
+  we do not break that encryption (`docs/RESEARCH.md`). The apps say so when one is dropped or
+  imported.
 
 ### Printer files
 
@@ -59,15 +63,17 @@ Printer templates and resin templates each have their own folder: `printers/` ne
 - `presets save printer <name>` writes the project's printer as `my/<name>` with a `based_on`
   source, so a new template starts from a working one; the user then edits the file.
 - `presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm>
-  format=<ext> [mirror_x=true|false] [mirror_y=true|false] [tsmc=true|false]` writes a printer
-  typed in by hand as `my/<name>`. The apps show the same fields under **My printer → Add a
+  format=<ext> [mirror_x=true|false] [mirror_y=true|false]` writes a printer typed in by hand as
+  `my/<name>`. The apps show the same fields under **My printer → Add a
   printer by its numbers**. Such a printer is *experimental* until someone prints with it.
 - `UserPresets::import` tells the two kinds apart (`is_printer_text`: a `[screen]` table means
   printer) and copies the file to the right folder. Used by `presets import`, **Import file…** and
   dropping a `.toml` on the window.
 - The apps watch both folders with one signature and reload the library on change.
 - `ensure_folder` writes a `README.txt` with the format (`copal-presets/src/printer-readme.txt`).
-- Export still needs a format Copal can write (`.goo` today).
+- Export still needs a format Copal can write (`.goo` today). `format_version` says which version
+  of the format the printer reads: Copal writes `.goo` V3.0 and refuses to export for a printer
+  that reads another version.
 
 Planned (calibration wizard): batch, bottle date and temperature notes in the resin file.
 
@@ -86,19 +92,13 @@ resolution = [11520, 5120]       # pixels, X × Y
 size_mm = [218.88, 122.88]       # display area
 mirror_x = false
 mirror_y = true                  # slicers write the image mirrored in Y for this printer
-greyscale_bits = 8
 
 [build]
 height_mm = 200.0
 
 [file]
 format = "goo"
-format_version = "V3.0"
-thumbnails = [[116, 116], [290, 290]]
-anti_aliasing_levels = 8
-
-[motion]
-supports_tsmc = true             # two-stage lift and retract
+format_version = "V3.0"          # the version of .goo the printer reads
 
 [sources]
 values = "Manufacturer spec page (2026-10)"
@@ -114,8 +114,6 @@ id = "my/tough-grey"
 brand = "Acme"
 name = "Tough Grey"
 color = "Grey"
-type = "tough"               # standard | abs-like | water-washable | plant-based | tough |
-                             # flexible | castable | dental | high-temp | 8k-detail
 
 # Exposure settings per printer. Everything except `printer` has a default.
 [[profiles]]

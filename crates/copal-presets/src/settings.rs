@@ -296,20 +296,61 @@ impl SupportLevel {
     }
 }
 
+/// The shape of the end of a support where it touches the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TipShape {
+    /// A ball: leaves the smallest mark and comes off cleanly. The default.
+    #[default]
+    Sphere,
+    /// A cone with a flat end: more contact, a bigger mark.
+    Cone,
+}
+
+impl TipShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            TipShape::Sphere => "sphere",
+            TipShape::Cone => "cone",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<TipShape> {
+        match s {
+            "sphere" | "ball" | "round" => Some(TipShape::Sphere),
+            "cone" | "flat" => Some(TipShape::Cone),
+            _ => None,
+        }
+    }
+}
+
 /// How automatic and manual supports are built.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SupportSettings {
     /// How many supports automatic generation places, and where.
     pub level: SupportLevel,
-    /// Diameter of the contact point on the model.
+    /// Shape of the end that touches the model: a ball or a flat-ended cone.
+    pub tip_shape: TipShape,
+    /// Diameter of the tip where it touches the model. With a ball it is the diameter of the
+    /// ball: the mark it leaves is smaller the less the tip reaches into the model.
     pub tip_diameter_mm: f32,
     /// Length of the thin cone at the top.
     pub tip_length_mm: f32,
-    /// Diameter of the support body.
+    /// How deep the tip goes into the model, so the two hold together. 0: it only touches.
+    /// Two layers are enough: less leaves smaller marks and makes the tip snap off cleanly.
+    pub tip_embed_mm: f32,
+    /// Distance from the model where the tip is pinched, so that it snaps off there. 0: no
+    /// pinch.
+    pub tip_break_mm: f32,
+    /// Diameter of the support body at the top.
     pub diameter_mm: f32,
+    /// Diameter of the support body at its foot: the body tapers from `diameter_mm` to this.
+    pub body_base_diameter_mm: f32,
     /// Diameter of the foot on the raft.
     pub base_diameter_mm: f32,
+    /// Height of the cone foot on the plate or raft.
+    pub base_height_mm: f32,
     /// Surfaces steeper than this (from the vertical) get supports.
     pub overhang_angle_deg: f32,
     /// Support points per square millimetre of overhang, roughly.
@@ -342,10 +383,15 @@ impl Default for SupportSettings {
     fn default() -> Self {
         Self {
             level: SupportLevel::Medium,
+            tip_shape: TipShape::Sphere,
             tip_diameter_mm: 0.45,
             tip_length_mm: 2.0,
+            tip_embed_mm: 0.1,
+            tip_break_mm: 0.0,
             diameter_mm: 1.2,
+            body_base_diameter_mm: 1.2,
             base_diameter_mm: 2.8,
+            base_height_mm: 0.8,
             overhang_angle_deg: 45.0,
             density: 1.0,
             safe_distance_mm: 0.5,

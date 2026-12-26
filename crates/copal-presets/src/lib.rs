@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use settings::{
     BaseKind, CostSettings, Currency, ExposureSettings, HollowSettings, LayoutSettings,
-    MotionSettings, PriceUnit, PrintSettings, SupportLevel, SupportSettings,
+    MotionSettings, PriceUnit, PrintSettings, SupportLevel, SupportSettings, TipShape,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +30,11 @@ pub enum PresetError {
     EmptyName,
     #[error("{0}: only Copal presets (.toml) can be imported")]
     NotToml(PathBuf),
+    #[error(
+        "{0}: a Lychee preset (.lyr) is encrypted and Copal does not break that. Open the profile \
+         in Lychee and type the values it shows into Copal (Settings → Resin)"
+    )]
+    Encrypted(PathBuf),
     #[error("{0}: the resin has no settings (add a [[profiles]] section with a printer)")]
     NoProfiles(String),
     #[error("{0}: {1}")]
@@ -55,12 +60,6 @@ pub struct Screen {
     pub mirror_x: bool,
     #[serde(default)]
     pub mirror_y: bool,
-    #[serde(default = "eight")]
-    pub greyscale_bits: u8,
-}
-
-fn eight() -> u8 {
-    8
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,19 +71,10 @@ pub struct Build {
 pub struct FileInfo {
     /// File extension without the dot: `goo`, `ctb`, …
     pub format: String,
+    /// The version of that format the printer reads, `V3.0` for `.goo`. Empty: not known.
+    /// Copal writes `.goo` V3.0 and refuses to export for a printer that reads another version.
     #[serde(default)]
     pub format_version: String,
-    #[serde(default)]
-    pub thumbnails: Vec<[u32; 2]>,
-    #[serde(default = "eight")]
-    pub anti_aliasing_levels: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct Motion {
-    /// Two-stage lift and retract.
-    #[serde(default)]
-    pub supports_tsmc: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,8 +92,7 @@ pub struct Printer {
     pub screen: Screen,
     pub build: Build,
     pub file: FileInfo,
-    #[serde(default)]
-    pub motion: Motion,
+    /// Where the numbers come from, for people reading the file (`values`, `spec`, …).
     #[serde(default)]
     pub sources: BTreeMap<String, String>,
 }
@@ -153,11 +142,6 @@ pub struct Resin {
     pub name: String,
     #[serde(default)]
     pub color: String,
-    #[serde(default, rename = "type")]
-    pub kind: String,
-    /// For personal presets: the preset this one started from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub based_on: Option<String>,
     #[serde(default)]
     pub profiles: Vec<ResinProfile>,
 }
@@ -363,6 +347,8 @@ impl UserPresets {
 
     /// Creates the folder of one kind and, for printers and resins, a short README with the file
     /// format, so someone who opens the folder knows what to put there. Returns the folder.
+    /// The README is Copal's own file: it is rewritten when its text has changed, so the folder
+    /// never keeps an outdated copy.
     pub fn ensure_folder(&self, kind: Kind) -> Result<PathBuf, PresetError> {
         let dir = self.folder(kind);
         std::fs::create_dir_all(&dir).map_err(|e| PresetError::Io(dir.clone(), e))?;
@@ -373,7 +359,7 @@ impl UserPresets {
         };
         if let Some(text) = text {
             let readme = dir.join("README.txt");
-            if !readme.exists() {
+            if std::fs::read_to_string(&readme).ok().as_deref() != Some(text) {
                 std::fs::write(&readme, text).map_err(|e| PresetError::Io(readme, e))?;
             }
         }
@@ -587,10 +573,14 @@ fn problem(path: &Path, e: String) -> String {
 
 /// Reads a preset file to import: its name without `.toml` and its text.
 fn read_preset_file(file: &Path) -> Result<(String, String), PresetError> {
-    if !file
+    let ext = file
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
-    {
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext == "lyr" {
+        return Err(PresetError::Encrypted(file.to_path_buf()));
+    }
+    if ext != "toml" {
         return Err(PresetError::NotToml(file.to_path_buf()));
     }
     let text = std::fs::read_to_string(file).map_err(|e| PresetError::Io(file.to_path_buf(), e))?;
@@ -678,19 +668,13 @@ pub const TEST_PRINTER_TOML: &str = "id = \"my/test-printer\"\n\
     size_mm = [200.0, 100.0]\n\
     mirror_x = false\n\
     mirror_y = true\n\
-    greyscale_bits = 8\n\
     \n\
     [build]\n\
     height_mm = 200.0\n\
     \n\
     [file]\n\
     format = \"goo\"\n\
-    format_version = \"V3.0\"\n\
-    thumbnails = [[116, 116], [290, 290]]\n\
-    anti_aliasing_levels = 8\n\
-    \n\
-    [motion]\n\
-    supports_tsmc = true\n";
+    format_version = \"V3.0\"\n";
 
 /// The printer of [`TEST_PRINTER_TOML`].
 pub fn test_printer() -> Printer {
@@ -745,8 +729,6 @@ mod tests {
             brand: "My".into(),
             name: "Test".into(),
             color: "Grey".into(),
-            kind: "tough".into(),
-            based_on: None,
             profiles: vec![ResinProfile {
                 printer: "my/test-printer".into(),
                 settings: PrintSettings::default(),
@@ -821,8 +803,25 @@ mod tests {
         std::fs::write(&lyr, "x").unwrap();
         assert!(matches!(
             user.import_resin(&lyr),
+            Err(PresetError::Encrypted(_))
+        ));
+        let other = dir.path().join("x.txt");
+        std::fs::write(&other, "x").unwrap();
+        assert!(matches!(
+            user.import_resin(&other),
             Err(PresetError::NotToml(_))
         ));
+    }
+
+    #[test]
+    fn an_outdated_readme_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = UserPresets::new(dir.path().join("presets"));
+        let folder = user.ensure_folder(Kind::Printer).unwrap();
+        let readme = folder.join("README.txt");
+        std::fs::write(&readme, "an old text with an old example").unwrap();
+        user.ensure_folder(Kind::Printer).unwrap();
+        assert_eq!(std::fs::read_to_string(&readme).unwrap(), PRINTER_README);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use copal_core::Settings;
 use copal_ui_common::files::Purpose;
 use copal_ui_common::look::{Edge, State};
+use copal_ui_common::t;
 use copal_ui_common::workspace::Step;
 use copal_ui_common::{Edition, Look, Workspace};
 use eframe::egui::{self, CentralPanel, Frame, Margin, Panel, Ui, ViewportCommand};
@@ -49,121 +50,172 @@ impl eframe::App for LiteApp {
             )
             .show(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button("File", |ui| {
-                        if ui.button("New").clicked() {
+                    ui.menu_button(t!("file"), |ui| {
+                        if ui.button(t!("apps-new")).clicked() {
                             ws.run("new");
                         }
-                        if ui.button("Open…   Ctrl+O").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+O", t!("apps-open-ellipsis")))
+                            .clicked()
+                        {
                             ws.open_dialog(Purpose::OpenProject);
                         }
-                        if ui.button("Save   Ctrl+S").clicked() {
+                        if ui.button(format!("{}   Ctrl+S", t!("save"))).clicked() {
                             if ws.session().path().is_some() {
                                 ws.run("save");
                             } else {
                                 ws.open_dialog(Purpose::SaveProject);
                             }
                         }
-                        if ui.button("Save as…   Ctrl+Shift+S").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+Shift+S", t!("apps-save-as")))
+                            .clicked()
+                        {
                             ws.open_dialog(Purpose::SaveProject);
                         }
                         ui.separator();
-                        if ui.button("Import models…   Ctrl+I").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+I", t!("apps-import-models")))
+                            .clicked()
+                        {
                             ws.open_dialog(Purpose::ImportModel);
                         }
-                        if ui.button("Slice & export…   Ctrl+E").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+E", t!("apps-slice-export")))
+                            .clicked()
+                        {
                             ws.open_dialog(Purpose::Export);
                         }
-                        if ui.button("Print history").clicked() {
+                        if ui.button(t!("apps-print-history")).clicked() {
                             ws.show_history = true;
                         }
                         ui.separator();
-                        if ui.button("Quit").clicked() {
+                        if ui.button(t!("apps-quit")).clicked() {
                             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                         }
                     });
-                    ui.menu_button("Edit", |ui| {
-                        if ui.button("Undo   Ctrl+Z").clicked() {
+                    ui.menu_button(t!("edit"), |ui| {
+                        if ui.button(format!("{}   Ctrl+Z", t!("undo"))).clicked() {
                             ws.undo();
                         }
-                        if ui.button("Redo   Ctrl+Shift+Z").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+Shift+Z", t!("redo")))
+                            .clicked()
+                        {
                             ws.redo();
                         }
                         ui.separator();
-                        if ui.button("Arrange all   Shift+A").clicked() {
+                        if ui
+                            .button(format!("{}   Shift+A", t!("apps-arrange-all")))
+                            .clicked()
+                        {
                             ws.run("object.arrange");
                         }
-                        if ui.button("Settings…   Ctrl+,").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+,", t!("apps-settings-ellipsis")))
+                            .clicked()
+                        {
                             ws.show_settings = true;
                         }
                     });
-                    ui.menu_button("View", |ui| {
+                    ui.menu_button(t!("apps-view"), |ui| {
                         let mut panels = ws.settings.panels;
-                        ui.checkbox(&mut panels.tools, "Tools   Alt+1");
-                        ui.checkbox(&mut panels.settings, "Settings   Alt+2");
-                        ui.checkbox(&mut panels.console, "Console   Alt+3");
+                        ui.checkbox(&mut panels.tools, format!("{}   Alt+1", t!("tools")));
+                        ui.checkbox(&mut panels.settings, format!("{}   Alt+2", t!("settings")));
+                        ui.checkbox(&mut panels.console, format!("{}   Alt+3", t!("console")));
                         ws.set_panels(panels);
                         ui.separator();
                         for (name, view) in [
-                            ("Iso view   4", "iso"),
-                            ("Top view   5", "top"),
-                            ("Front view   6", "front"),
-                            ("Side view   7", "side"),
-                            ("Fit everything   F", "fit"),
+                            (format!("{}   4", t!("apps-iso-view")), "iso"),
+                            (format!("{}   5", t!("apps-top-view")), "top"),
+                            (format!("{}   6", t!("apps-front-view")), "front"),
+                            (format!("{}   7", t!("apps-side-view")), "side"),
+                            (format!("{}   F", t!("apps-fit-everything")), "fit"),
                         ] {
                             if ui.button(name).clicked() {
                                 ws.run_quiet(&format!("view {view}"));
                             }
                         }
                     });
-                    ui.menu_button("Prepare", |ui| {
+                    ui.menu_button(t!("apps-prepare"), |ui| {
                         if ui
-                            .button(format!("Prepare for printing   {}", ws.key_text("prepare")))
+                            .button(format!(
+                                "{}   {}",
+                                t!("apps-prepare-for-printing"),
+                                ws.key_text("prepare")
+                            ))
                             .clicked()
                         {
                             ws.step = Step::Prepare;
                             ws.prepare_for_printing(false);
                         }
                         if ui
-                            .button(format!("Auto orient   {}", ws.key_text("orient")))
+                            .button(format!(
+                                "{}   {}",
+                                t!("apps-auto-orient"),
+                                ws.key_text("orient")
+                            ))
                             .clicked()
                         {
                             ws.auto_orient(false);
                         }
                         ui.separator();
                         if ui
-                            .button(format!("Auto supports   {}", ws.key_text("auto_supports")))
+                            .button(format!(
+                                "{}   {}",
+                                t!("apps-auto-supports"),
+                                ws.key_text("auto_supports")
+                            ))
                             .clicked()
                         {
                             ws.step = Step::Prepare;
                             ws.auto_supports(false);
                         }
-                        if ui.button("Remove supports   Ctrl+Shift+U").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+Shift+U", t!("apps-remove-supports")))
+                            .clicked()
+                        {
                             ws.remove_supports();
                         }
-                        if ui.button("Check islands   I").clicked() {
+                        if ui
+                            .button(format!("{}   I", t!("apps-check-islands")))
+                            .clicked()
+                        {
                             ws.step = Step::Prepare;
                             ws.check_islands();
                         }
                         ui.separator();
-                        if ui.button("Hollow   Ctrl+H").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+H", t!("apps-hollow")))
+                            .clicked()
+                        {
                             ws.step = Step::Prepare;
                             ws.hollow_selected(false);
                         }
-                        if ui.button("Drain holes   Ctrl+J").clicked() {
+                        if ui
+                            .button(format!("{}   Ctrl+J", t!("apps-drain-holes")))
+                            .clicked()
+                        {
                             ws.auto_holes();
                         }
                     });
-                    ui.menu_button("Help", |ui| {
-                        if ui.button("Keyboard shortcuts   F1").clicked() {
+                    ui.menu_button(t!("apps-help"), |ui| {
+                        if ui
+                            .button(format!("{}   F1", t!("apps-keyboard-shortcuts")))
+                            .clicked()
+                        {
                             ws.show_hotkeys = true;
                         }
-                        if ui.button("Console commands").clicked() {
+                        if ui.button(t!("apps-console-commands")).clicked() {
                             ws.run("help");
                         }
                     });
                     ui.add_space(16.0);
-                    for (step, name) in Step::ALL {
-                        if ui.selectable_label(ws.step == step, name).clicked() {
+                    for (step, _) in Step::ALL {
+                        if ui
+                            .selectable_label(ws.step == step, t!(step.label_id()))
+                            .clicked()
+                        {
                             ws.step = step;
                         }
                     }

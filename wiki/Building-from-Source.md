@@ -29,5 +29,10 @@ cargo test --workspace
 display and saves a screenshot. Needs `xvfb`, `imagemagick` and, for `--interact`, `xdotool`.
 
 ## Packages
-`cargo deb`, `cargo generate-rpm`, AppImage and Flatpak scripts live in `packaging/`.
-CI builds all of them on every tag.
+The packages are built by scripts in `packaging/`, not by cargo plugins: there is no `cargo deb`
+and no `cargo generate-rpm`. `packaging/linux/build-packages.sh` builds the deb, rpm, AppImage,
+tar.gz and AUR files, `packaging/flatpak/io.github.hakiguru.Copal.yml` is the Flatpak manifest and
+`packaging/windows/copal.iss` the Inno Setup installer. CI builds all of them in the release
+workflow: it runs when `Cargo.toml` or `CHANGELOG.md` changes on `main`, or when a `v*` tag is
+pushed, and builds the packages when the version in `Cargo.toml` is not released yet and
+`CHANGELOG.md` has a `## <version>` section.

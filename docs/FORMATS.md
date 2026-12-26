@@ -10,8 +10,11 @@ for inspection and conversion.
 
 | Format | Used by | Notes |
 |---|---|---|
-| `.goo` | Elegoo (newer models) | **Writer and reader done (0.1).** Header, previews, per-layer motion, RLE with checksum. Checked by reading every layer of files from another slicer and re-encoding them. Image orientation confirmed against Lychee (0.2). |
-| `.ctb` | Chitu boards: older Elegoo, Phrozen, Uniformation, many others | Several versions; newer ones are encrypted. Planned for 0.2. |
+| `.goo` | Elegoo (newer models) | **Writer and reader done (0.1).** Header, previews, per-layer motion, RLE with checksum. Checked by reading every layer of files from another slicer and re-encoding them. Image orientation confirmed against Lychee (0.2). Printed on a real printer (reported 2026-12-25): **stable**. |
+| `.ctb` | Chitu boards: older Elegoo, Phrozen, Uniformation, many others | Several versions; newer ones are encrypted. Planned for 0.6 (unencrypted versions first). |
+
+Copal ships no printer files. They come from the user's own files and from the community presets
+section on GitHub (0.6).
 
 ### `.goo` notes
 
@@ -24,13 +27,13 @@ for inspection and conversion.
 - **Image orientation (confirmed 2026-10-26):** for printers with `mirror_y` the image is flipped in
   Y. `assets/test-models/orientation-F.stl` sliced by Lychee 7.6.6 and by Copal: layer 20 is the
   same F, same way round; the only difference is a 2-pixel shift in X from where each slicer
-  centers the model. Compared with `copal-cli inspect --layer 20 --png`. The format becomes
-  *stable* after a real print.
+  centers the model. Compared with `copal-cli inspect --layer 20 --png`. **Stable:** a file sliced by
+  Copal printed correctly on a real printer (reported 2026-12-25).
 - `tools/goocheck` (Go, standard library only) reads a `.goo` file without the Rust writer and
   checks its structure, the exposures, the resin volume and, with `-islands`, that every part of
   a layer stands on the layer below.
 
-### Tier 2 — more formats (0.7)
+### Tier 2 — more formats (0.8)
 
 | Format | Used by |
 |---|---|

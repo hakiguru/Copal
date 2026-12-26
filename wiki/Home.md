@@ -17,15 +17,29 @@
 > away. **0.3** prepares a model in one click: auto orientation, hollowing with drain holes that
 > are checked, supports tied into a lattice. It also brings your own printers, tidy tool panels
 > and hotkeys for almost everything. **0.4** tilts models on all axes when it orients them, leaves
-> no support stubs on the model, adds pads and a grid as a base, a layer slider, the weight and
-> price of every print, and keys you can change. **0.4.1** closes the cut of the layer slider with
-> the real cross-section of the layer, so a cut model shows what the printer prints.
+> no support stubs on the model, adds a base on the plate (raft, pads or none), a layer slider,
+> the weight and price of every print, and keys you can change. **0.4.1** closes the cut of the
+> layer slider with the real cross-section of the layer, so a cut model shows what the printer
+> prints. **0.4.2** counts the supports a pose would need before anything else, puts supports only
+> where they are needed, lets you add a printer by typing its numbers, and ships nothing built in:
+> printers and resins are your own files. **0.4.3** brings three levels of automatic supports
+> (light, medium, heavy), the Erase tool, "Linked" selection, the Settings window, removal with
+> one command, and only the outline of the base seen from below. **0.4.4** puts a checkbox in
+> front of every step of the Prepare panel, with a loading sign while a step works and a green
+> tick or a red cross when it is done, adds the sliders "Distance from model" and "Tip depth in
+> the model", places drain holes from the shape of the hollow, shapes every support as one swept
+> tube, makes export refuse what no printer could print, lets the printer and resin lists in
+> the top bar offer to add one when you have none, and speaks Russian: the whole interface is in
+> English and Russian (Settings → Look → Language).
 > Pages for planned features say which version brings them.
 
 ## Welcome
 
 Copal prepares 3D models for MSLA / LCD resin printers. You place a model, add supports,
-slice it, and get a file your printer understands — `.goo`, `.ctb` and many more.
+slice it, and get a `.goo` file for your printer. Copal writes `.goo` today; `.ctb` and the other
+formats are planned (see [[File formats|File-Formats]]). A file sliced by Copal printed correctly
+on a real `.goo` printer (reported 2026-12-25), so that format is stable; every other one stays
+experimental until a print of its own is reported.
 
 This wiki is the user guide. It grows together with the app.
 
@@ -36,7 +50,7 @@ This wiki is the user guide. It grows together with the app.
 | 📦 **[Installation](https://github.com/hakiguru/Copal/wiki/Installation)** | Get Copal for Windows or Linux |
 | 🧭 **[Which edition?](https://github.com/hakiguru/Copal/wiki/Which-Edition)** | Copal, Copal Lite or the CLI — which one fits your computer |
 | 🖨️ **[Your first print](https://github.com/hakiguru/Copal/wiki/First-Print)** | From an STL file to a finished print, step by step |
-| 🎯 **[Calibration wizard](https://github.com/hakiguru/Copal/wiki/Calibration-Wizard)** | Find the right exposure for **your** resin bottle |
+| 🎯 **[Calibration wizard](https://github.com/hakiguru/Copal/wiki/Calibration-Wizard)** | Find the right exposure for **your** resin bottle — planned for 0.7 |
 
 ## User guide
 
@@ -51,7 +65,7 @@ This wiki is the user guide. It grows together with the app.
 ## Printers and resins
 
 - [[Supported printers|Supported-Printers]] — which printers work and how well they are tested
-- [[File formats|File-Formats]] — `.goo`, `.ctb`, Photon Workshop formats and others
+- [[File formats|File-Formats]] — `.goo` today, `.ctb`, Photon Workshop formats and others planned
 - [[Resin presets|Resin-Presets]] — your own resins and settings presets
 - [[Add a printer or resin|Adding-Printers-and-Resins]] — add your own printer and resin files
 
@@ -86,10 +100,14 @@ This wiki is the user guide. It grows together with the app.
 поддержки присоединяются к уже стоящим. Ещё появились свои шаблоны принтеров, аккуратные панели
 инструментов и горячие клавиши почти на все действия (список по F1).
 В 0.4 автоориентация наклоняет модель по всем осям (чемодан больше не ставится на торец),
-поддержки не оставляют «пеньков» на модели, появились основания «площадки» и «сетка», ползунок
-слоёв, вес и стоимость печати после нарезки и переназначаемые горячие клавиши.
+поддержки не оставляют «пеньков» на модели, появилось основание под поддержками (рафт,
+«площадки» или без него), ползунок слоёв, вес и стоимость печати после нарезки и
+переназначаемые горячие клавиши.
 В 0.4.1 срез ползунка слоёв закрывается настоящим сечением слоя: на срезе видно то, что
 напечатает принтер.
-Вики пока на английском; русский интерфейс и страницы появятся позже.
+Copal пишет только файлы `.goo`; `.ctb` и другие форматы запланированы.
+Интерфейс программы уже на русском и английском: язык выбирается в настройках (Настройки →
+Оформление → Язык: Авто, English, Русский). Консоль и командная строка остаются английскими.
+Вики пока на английском; русские страницы появятся позже.
 
 </details>

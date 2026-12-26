@@ -11,6 +11,7 @@ use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::files::Purpose;
 use crate::look::Look;
+use crate::t;
 use crate::widgets::{self, ButtonKind};
 use crate::workspace::{LineKind, Workspace};
 
@@ -36,6 +37,8 @@ pub struct ResinState {
     personal_printers: Vec<String>,
     /// The "Add a printer by its numbers" form.
     pub printer_form: PrinterForm,
+    /// The form was opened from the printer list: it stays open.
+    pub printer_form_open: bool,
 }
 
 /// A printer typed in by hand: the numbers from its spec sheet.
@@ -53,8 +56,6 @@ pub struct PrinterForm {
     pub format: String,
     pub mirror_x: bool,
     pub mirror_y: bool,
-    /// Two-stage lift and retract.
-    pub tsmc: bool,
 }
 
 impl Default for PrinterForm {
@@ -68,7 +69,6 @@ impl Default for PrinterForm {
             format: "goo".into(),
             mirror_x: false,
             mirror_y: false,
-            tsmc: false,
         }
     }
 }
@@ -102,11 +102,7 @@ impl PrinterForm {
             self.height_mm,
             quote(self.format.trim()),
         );
-        for (key, on) in [
-            ("mirror_x", self.mirror_x),
-            ("mirror_y", self.mirror_y),
-            ("tsmc", self.tsmc),
-        ] {
+        for (key, on) in [("mirror_x", self.mirror_x), ("mirror_y", self.mirror_y)] {
             if on {
                 line.push_str(&format!(" {key}=true"));
             }
@@ -300,15 +296,11 @@ impl Workspace {
     /// The "My printer" part of the Print tab: printer templates in their own folder.
     pub(crate) fn my_printer_section(&mut self, ui: &mut Ui, look: &Look) {
         let p = look.pal;
-        widgets::section(ui, look, "My printer");
+        widgets::section(ui, look, &t!("resins-my-printer"));
         ui.label(
-            RichText::new(
-                "A printer is a small text file: screen, build height, file format. Save the \
-                 current one as your own, change the numbers in the file, or add a file \
-                 someone shared. Your printers stay when Copal updates.",
-            )
-            .small()
-            .color(p.text_faint),
+            RichText::new(t!("resins-a-printer-is-a-small-text-file"))
+                .small()
+                .color(p.text_faint),
         );
         let current = self.doc().printer.clone();
         let personal = current
@@ -318,7 +310,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.add(
                 TextEdit::singleline(&mut self.resins.printer_name)
-                    .hint_text("name, e.g. Printer 1 in the garage")
+                    .hint_text(t!("resins-name-e-g-printer-1-in-the-garage"))
                     .desired_width((w - 70.0).max(80.0)),
             );
         });
@@ -327,11 +319,14 @@ impl Workspace {
         let new_id = format!("my/{}", copal_core::presets::slug(&name));
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(can_save, |ui| {
-                if widgets::button(ui, look, ButtonKind::Primary, "Save as my printer")
-                    .on_hover_text(
-                        "Writes the current printer to your printer folder under this name",
-                    )
-                    .clicked()
+                if widgets::button(
+                    ui,
+                    look,
+                    ButtonKind::Primary,
+                    t!("resins-save-as-my-printer"),
+                )
+                .on_hover_text(t!("resins-writes-the-current-printer-to-your"))
+                .clicked()
                 {
                     self.run(&format!("presets save printer {}", quote(&name)));
                     self.run(&format!("project.set_printer printer={}", quote(&new_id)));
@@ -341,8 +336,8 @@ impl Workspace {
             });
             if personal
                 && let Some(id) = current.clone()
-                && widgets::button(ui, look, ButtonKind::Normal, "Delete")
-                    .on_hover_text("Deletes the file of this personal printer")
+                && widgets::button(ui, look, ButtonKind::Normal, t!("delete"))
+                    .on_hover_text(t!("resins-deletes-the-file-of-this-personal-printer"))
                     .clicked()
             {
                 self.run(&format!("presets delete printer {}", quote(&id)));
@@ -351,14 +346,14 @@ impl Workspace {
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, look, ButtonKind::Normal, "Import file…")
-                .on_hover_text("Adds a printer or resin template (.toml). You can also drop it on the window.")
+            if widgets::button(ui, look, ButtonKind::Normal, t!("resins-import-file"))
+                .on_hover_text(t!("resins-adds-a-printer-or-resin-template"))
                 .clicked()
             {
                 self.open_dialog(Purpose::ImportResin);
             }
-            if widgets::button(ui, look, ButtonKind::Normal, "Open folder")
-                .on_hover_text("Every .toml file in this folder is a printer. Files you put there show up in a few seconds.")
+            if widgets::button(ui, look, ButtonKind::Normal, t!("resins-open-folder"))
+                .on_hover_text(t!("resins-every-toml-file-in-this-folder-printer"))
                 .clicked()
             {
                 self.open_preset_folder(Kind::Printer);
@@ -366,7 +361,7 @@ impl Workspace {
         });
         if let Some(dir) = copal_core::user_presets().map(|u| u.folder(Kind::Printer)) {
             ui.label(
-                RichText::new(format!("Folder: {}", dir.display()))
+                RichText::new(t!("resins-folder", "path" => dir.display().to_string()))
                     .small()
                     .color(p.text_faint),
             );
@@ -378,45 +373,55 @@ impl Workspace {
     fn printer_form_section(&mut self, ui: &mut Ui, look: &Look) {
         let p = look.pal;
         ui.add_space(6.0);
-        egui::CollapsingHeader::new("Add a printer by its numbers")
-            .default_open(false)
+        // Open from the start when there is no printer to choose yet.
+        let open = self.resins.printer_form_open || library().printers.is_empty();
+        egui::CollapsingHeader::new(t!("resins-add-a-printer-by-its-numbers"))
+            .default_open(open)
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new(
-                        "The numbers are on the printer's spec sheet: the screen resolution in \
-                         pixels, the size of the display area in mm, the build height. Copal \
-                         writes .goo files; a printer with another format can be laid out and \
-                         prepared, and exports when Copal learns that format.",
-                    )
-                    .small()
-                    .color(p.text_faint),
+                    RichText::new(t!("resins-the-numbers-are-on-the-spec-sheet"))
+                        .small()
+                        .color(p.text_faint),
                 );
                 let w = ui.available_width();
+                // The fields take what is left after the widest label, in any language.
+                let label_w = [
+                    t!("resins-brand"),
+                    t!("resins-model"),
+                    t!("resins-screen"),
+                    t!("resins-display"),
+                    t!("resins-height"),
+                    t!("file"),
+                ]
+                .iter()
+                .map(|l| widgets::text_width(ui, l))
+                .fold(0.0, f32::max);
+                let field_w = (w - label_w - 8.0).max(80.0);
                 let mut f = std::mem::take(&mut self.resins.printer_form);
                 egui::Grid::new("printer-form")
                     .num_columns(2)
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
                         for (label, text, hint) in [
-                            ("Brand", &mut f.brand, "Acme"),
-                            ("Model", &mut f.model, "Printer 1"),
+                            (t!("resins-brand"), &mut f.brand, "Acme"),
+                            (t!("resins-model"), &mut f.model, "Printer 1"),
                         ] {
                             ui.label(RichText::new(label).color(p.text_weak));
                             ui.add(
                                 TextEdit::singleline(text)
                                     .hint_text(hint)
-                                    .desired_width((w - 90.0).max(80.0)),
+                                    .desired_width(field_w),
                             );
                             ui.end_row();
                         }
-                        ui.label(RichText::new("Screen").color(p.text_weak));
+                        ui.label(RichText::new(t!("resins-screen")).color(p.text_weak));
                         ui.horizontal(|ui| {
                             for v in &mut f.resolution {
                                 ui.add(DragValue::new(v).range(0..=100_000).suffix(" px"));
                             }
                         });
                         ui.end_row();
-                        ui.label(RichText::new("Display").color(p.text_weak));
+                        ui.label(RichText::new(t!("resins-display")).color(p.text_weak));
                         ui.horizontal(|ui| {
                             for v in &mut f.size_mm {
                                 ui.add(
@@ -428,7 +433,7 @@ impl Workspace {
                             }
                         });
                         ui.end_row();
-                        ui.label(RichText::new("Height").color(p.text_weak));
+                        ui.label(RichText::new(t!("resins-height")).color(p.text_weak));
                         ui.add(
                             DragValue::new(&mut f.height_mm)
                                 .speed(0.5)
@@ -436,7 +441,7 @@ impl Workspace {
                                 .suffix(" mm"),
                         );
                         ui.end_row();
-                        ui.label(RichText::new("File").color(p.text_weak));
+                        ui.label(RichText::new(t!("file")).color(p.text_weak));
                         ui.add(
                             TextEdit::singleline(&mut f.format)
                                 .hint_text("goo")
@@ -448,19 +453,22 @@ impl Workspace {
                     let px = f.size_mm[0] / f.resolution[0] as f32 * 1000.0;
                     let py = f.size_mm[1] / f.resolution[1] as f32 * 1000.0;
                     ui.label(
-                        RichText::new(format!("One pixel is {px:.1} × {py:.1} µm"))
-                            .small()
-                            .color(p.text_faint),
+                        RichText::new(t!(
+                            "resins-one-pixel-is",
+                            "px" => format!("{px:.1}"),
+                            "py" => format!("{py:.1}"),
+                        ))
+                        .small()
+                        .color(p.text_faint),
                     );
                 }
-                ui.checkbox(&mut f.mirror_x, "Mirror the image left to right");
-                ui.checkbox(&mut f.mirror_y, "Mirror the image top to bottom")
-                    .on_hover_text("Most printers need this. Check with a test print if unsure.");
-                ui.checkbox(&mut f.tsmc, "Two-stage lift and retract");
+                ui.checkbox(&mut f.mirror_x, t!("resins-mirror-the-image-left-to-right"));
+                ui.checkbox(&mut f.mirror_y, t!("resins-mirror-the-image-top-to-bottom"))
+                    .on_hover_text(t!("resins-most-printers-need-this"));
                 let ready = f.complete();
                 ui.add_enabled_ui(ready, |ui| {
-                    if widgets::button(ui, look, ButtonKind::Primary, "Add printer")
-                        .on_hover_text("Writes this printer to your printer folder and selects it")
+                    if widgets::button(ui, look, ButtonKind::Primary, t!("resins-add-printer"))
+                        .on_hover_text(t!("resins-writes-this-printer-to-your-folder"))
                         .clicked()
                     {
                         self.run(&f.command());
@@ -477,7 +485,7 @@ impl Workspace {
     /// The "My resin" part of the Resin tab.
     pub(crate) fn my_resin_section(&mut self, ui: &mut Ui, look: &Look) {
         let p = look.pal;
-        widgets::section(ui, look, "My resin");
+        widgets::section(ui, look, &t!("resins-my-resin"));
         let current = self.doc().resin.clone();
         let current_resin = current
             .as_deref()
@@ -503,28 +511,47 @@ impl Workspace {
             .as_ref()
             .is_some_and(|id| self.resins.personal.contains(id));
         ui.label(
-            RichText::new(
-                "Saves the settings above (exposure, waits, lift) as a resin for this printer. \
-                 It shows up in the resin list and stays when Copal updates.",
-            )
-            .small()
-            .color(p.text_faint),
+            RichText::new(t!("resins-saves-the-settings-above"))
+                .small()
+                .color(p.text_faint),
         );
+        // Where the settings of the chosen resin come from, when its file says so.
+        if let Some(source) = current_resin
+            .as_ref()
+            .and_then(|r| {
+                self.doc()
+                    .printer
+                    .as_deref()
+                    .and_then(|id| r.profile_for(id))
+            })
+            .and_then(|profile| profile.source.clone())
+        {
+            ui.label(
+                RichText::new(t!("resins-source", "source" => source))
+                    .small()
+                    .color(p.text_faint),
+            );
+        }
         let w = ui.available_width();
+        let label_w = [t!("resins-brand"), t!("name"), t!("resins-color")]
+            .iter()
+            .map(|l| widgets::text_width(ui, l))
+            .fold(0.0, f32::max);
+        let field_w = (w - label_w - 8.0).max(80.0);
         egui::Grid::new("my-resin")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 for (label, text, hint) in [
-                    ("Brand", &mut self.resins.brand, "My"),
-                    ("Name", &mut self.resins.name, "Tough Grey 50 µm"),
-                    ("Color", &mut self.resins.color, "Grey"),
+                    (t!("resins-brand"), &mut self.resins.brand, "My"),
+                    (t!("name"), &mut self.resins.name, "Tough Grey 50 µm"),
+                    (t!("resins-color"), &mut self.resins.color, "Grey"),
                 ] {
                     ui.label(RichText::new(label).color(p.text_weak));
                     ui.add(
                         TextEdit::singleline(text)
                             .hint_text(hint)
-                            .desired_width((w - 70.0).max(80.0)),
+                            .desired_width(field_w),
                     );
                     ui.end_row();
                 }
@@ -536,14 +563,14 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(can_save, |ui| {
                 let label = if overwrites {
-                    "Update my resin"
+                    t!("resins-update-my-resin")
                 } else {
-                    "Save as my resin"
+                    t!("resins-save-as-my-resin")
                 };
                 let hint = if overwrites {
-                    "Replaces the settings of this personal resin for the current printer"
+                    t!("resins-replaces-the-settings-of-this-resin")
                 } else {
-                    "Adds a new resin with the current settings"
+                    t!("resins-adds-a-new-resin-with-current-settings")
                 };
                 if widgets::button(ui, look, ButtonKind::Primary, label)
                     .on_hover_text(hint)
@@ -562,8 +589,8 @@ impl Workspace {
             });
             if personal
                 && let Some(id) = current.clone()
-                && widgets::button(ui, look, ButtonKind::Normal, "Delete")
-                    .on_hover_text("Deletes the file of this personal resin")
+                && widgets::button(ui, look, ButtonKind::Normal, t!("delete"))
+                    .on_hover_text(t!("resins-deletes-the-file-of-this-personal-resin"))
                     .clicked()
             {
                 self.run(&format!("presets delete resin {}", quote(&id)));
@@ -572,14 +599,14 @@ impl Workspace {
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, look, ButtonKind::Normal, "Import file…")
-                .on_hover_text("Adds a resin preset (.toml), for example one a friend shared. You can also drop it on the window.")
+            if widgets::button(ui, look, ButtonKind::Normal, t!("resins-import-file"))
+                .on_hover_text(t!("resins-adds-a-resin-preset"))
                 .clicked()
             {
                 self.open_dialog(Purpose::ImportResin);
             }
-            if widgets::button(ui, look, ButtonKind::Normal, "Open folder")
-                .on_hover_text("Every .toml file in this folder is a resin. Files you put there show up in a few seconds.")
+            if widgets::button(ui, look, ButtonKind::Normal, t!("resins-open-folder"))
+                .on_hover_text(t!("resins-every-toml-file-in-this-folder-resin"))
                 .clicked()
             {
                 self.open_resin_folder();
@@ -587,14 +614,14 @@ impl Workspace {
         });
         if let Some(dir) = copal_core::user_presets().map(|u| u.folder(Kind::Resin)) {
             ui.label(
-                RichText::new(format!("Folder: {}", dir.display()))
+                RichText::new(t!("resins-folder", "path" => dir.display().to_string()))
                     .small()
                     .color(p.text_faint),
             );
         }
         for problem in &self.resins.problems {
             ui.label(
-                RichText::new(format!("Skipped {problem}"))
+                RichText::new(t!("resins-skipped", "problem" => problem))
                     .small()
                     .color(p.error),
             );
@@ -616,13 +643,12 @@ mod tests {
         f.size_mm = [218.88, 122.88];
         f.height_mm = 200.0;
         f.mirror_y = true;
-        f.tsmc = true;
         assert!(f.complete());
         assert_eq!(
             f.command(),
             "presets add printer \"Acme Printer 1\" brand=Acme \
              resolution=11520,5120 size=218.88,122.88 height=200 format=goo \
-             mirror_y=true tsmc=true"
+             mirror_y=true"
         );
         assert_eq!(f.id(), "my/acme-printer-1");
     }

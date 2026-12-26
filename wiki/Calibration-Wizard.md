@@ -1,5 +1,5 @@
 > [!NOTE]
-> 🚧 This page describes a planned feature. It arrives in **Copal 0.3**. Details may change.
+> 🚧 This page describes a planned feature. It arrives in **Copal 0.7**. Details may change.
 
 
 Resin settings depend on your printer, the resin **color**, the **batch**, and even the room
@@ -16,7 +16,7 @@ temperature. A preset is only a starting point. The calibration wizard finds set
 2. **Describe the bottle** (optional): color, batch number, opening date, room temperature.
 3. **Print the exposure test.** One small plate with chips at different exposures. ~15–30 min.
 4. **Pick the best chip.** The wizard shows what to look at: fine pins, holes, small text, edges.
-5. **XY test** (optional, 0.8). Print a gauge, measure it, enter the numbers.
+5. **XY test** (optional). Print a gauge, measure it, enter the numbers.
 6. **Save.** You get a personal preset, for example
    `Acme Tough Grey · batch 2501 · 22 °C`.
 

@@ -58,22 +58,37 @@ mod linux {
 
     /// The text of the `.desktop` file for this program.
     pub(super) fn entry(edition: crate::Edition, exec: &Path, icon: &Path) -> String {
-        let (name, comment) = match edition {
+        let (name, comment, name_ru_id, comment_ru_id) = match edition {
             crate::Edition::Full => (
                 "Copal Slicer",
                 "Prepare 3D models for resin (MSLA) printers",
+                "desktop-name-full",
+                "desktop-comment-full",
             ),
             crate::Edition::Lite => (
                 "Copal Slicer Lite",
                 "Copal in a simple, fast interface for weak computers",
+                "desktop-name-lite",
+                "desktop-comment-lite",
             ),
         };
+        let ru = copal_core::Language::Ru;
+        let name_ru = crate::i18n::tr_in(ru, name_ru_id);
+        let comment_ru = crate::i18n::tr_in(ru, comment_ru_id);
+        let generic_ru = crate::i18n::tr_in(ru, "desktop-generic-name");
+        let keywords = crate::i18n::tr_in(copal_core::Language::En, "desktop-keywords");
+        let keywords_ru = crate::i18n::tr_in(ru, "desktop-keywords");
         format!(
             "[Desktop Entry]\n\
              Type=Application\n\
              Name={name}\n\
+             Name[ru]={name_ru}\n\
              GenericName=Resin 3D printing slicer\n\
+             GenericName[ru]={generic_ru}\n\
              Comment={comment}\n\
+             Comment[ru]={comment_ru}\n\
+             Keywords={keywords}\n\
+             Keywords[ru]={keywords_ru}\n\
              Exec=\"{exec}\" %F\n\
              Icon={icon}\n\
              Terminal=false\n\

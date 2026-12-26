@@ -161,8 +161,22 @@ fn check_ranges(section: Section, s: &ProjectSettings) -> Result<(), String> {
             return Err("`anti_aliasing` must be 1 (off), 2, 4 or 8".into());
         }
     }
-    if section == Section::Supports && !(0.0..=89.0).contains(&s.supports.overhang_angle_deg) {
-        return Err("`overhang_angle_deg` must be between 0 and 89".into());
+    if section == Section::Supports {
+        if !(0.0..=89.0).contains(&s.supports.overhang_angle_deg) {
+            return Err("`overhang_angle_deg` must be between 0 and 89".into());
+        }
+        if !(0.0..=1.0).contains(&s.supports.tip_embed_mm) {
+            return Err("`tip_embed_mm` must be between 0 and 1".into());
+        }
+        if !(0.0..=10.0).contains(&s.supports.tip_break_mm) {
+            return Err("`tip_break_mm` must be between 0 and 10".into());
+        }
+        if !(0.05..=20.0).contains(&s.supports.body_base_diameter_mm) {
+            return Err("`body_base_diameter_mm` must be between 0.05 and 20".into());
+        }
+        if !(0.0..=20.0).contains(&s.supports.base_height_mm) {
+            return Err("`base_height_mm` must be between 0 and 20".into());
+        }
     }
     if section == Section::Hollow && s.hollow.voxel_mm < 0.05 {
         return Err("`voxel_mm` must be at least 0.05".into());

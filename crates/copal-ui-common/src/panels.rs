@@ -4,7 +4,7 @@
 use copal_core::presets::Kind;
 use copal_core::prints::Outcome;
 use copal_core::time::format_duration;
-use copal_core::{ColorMode, ObjectId, Settings, ThemeStyle, library, script::quote};
+use copal_core::{ColorMode, Language, ObjectId, Settings, ThemeStyle, library, script::quote};
 use egui::text::{CCursor, CCursorRange};
 use egui::{
     Color32, DragValue, FontId, Id, Key, Modifiers, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
@@ -13,6 +13,7 @@ use egui::{
 use crate::files::Purpose;
 use crate::gizmo::{self, AXIS_COLORS};
 use crate::look::{Edge, Look, State};
+use crate::t;
 use crate::widgets::{self, ButtonKind};
 use crate::workspace::{APP_COMMANDS, LineKind, SettingsTab, Step, Workspace};
 
@@ -110,7 +111,7 @@ pub fn window_header(ui: &mut Ui, look: &Look, title: &str, hotkey: &str) -> boo
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui
                 .add(egui::Button::new(RichText::new("—").color(look.pal.text_weak)).frame(false))
-                .on_hover_text(format!("Hide ({hotkey})"));
+                .on_hover_text(t!("panels-hide-hotkey", "key" => hotkey));
             close = r.clicked();
         });
     });
@@ -186,8 +187,8 @@ impl Workspace {
 
     /// The three workflow steps as big tabs.
     pub fn step_tabs(&mut self, ui: &mut Ui, look: &Look) {
-        for (i, (step, name)) in Step::ALL.into_iter().enumerate() {
-            let text = format!("{}  {name}", i + 1);
+        for (i, (step, _)) in Step::ALL.into_iter().enumerate() {
+            let text = format!("{}  {}", i + 1, t!(step.label_id()));
             if tab_button(ui, look, self.step == step, &text, true).clicked() {
                 self.step = step;
             }
@@ -199,24 +200,34 @@ impl Workspace {
         let doc = self.doc();
         let printer = doc.printer.clone().unwrap_or_default();
         let resin = doc.resin.clone().unwrap_or_default();
-        let printer_name = lib
-            .printer(&printer)
-            .map(|p| p.name())
-            .unwrap_or_else(|| "Choose a printer".into());
-        let resin_name = lib
-            .resin(&resin)
-            .map(|r| r.title())
-            .unwrap_or_else(|| "Choose a resin".into());
+        let (no_printers, no_resins) = (lib.printers.is_empty(), lib.resins.is_empty());
+        // With nothing to choose from, the list offers the way to add the first one.
+        let printer_name = lib.printer(&printer).map(|p| p.name()).unwrap_or_else(|| {
+            if no_printers {
+                t!("panels-add-a-new-printer")
+            } else {
+                t!("panels-choose-a-printer")
+            }
+        });
+        let resin_name = lib.resin(&resin).map(|r| r.title()).unwrap_or_else(|| {
+            if no_resins {
+                t!("panels-add-a-new-resin")
+            } else {
+                t!("panels-choose-a-resin")
+            }
+        });
         let mut new_printer = None;
         let mut new_resin = None;
-        ui.label(RichText::new("Printer").color(look.pal.text_weak));
+        let mut add_printer = false;
+        let mut add_resin = false;
+        ui.label(RichText::new(t!("printer")).color(look.pal.text_weak));
         egui::ComboBox::from_id_salt("printer")
             .selected_text(printer_name)
             .width(200.0)
             .show_ui(ui, |ui| {
                 for p in &lib.printers {
                     let label = if p.status == copal_core::presets::Status::Experimental {
-                        format!("{}  (experimental)", p.name())
+                        t!("panels-experimental-name", "name" => p.name())
                     } else {
                         p.name()
                     };
@@ -224,8 +235,18 @@ impl Workspace {
                         new_printer = Some(p.id.clone());
                     }
                 }
+                if !no_printers {
+                    ui.separator();
+                }
+                if ui
+                    .selectable_label(false, t!("panels-add-a-new-printer-item"))
+                    .on_hover_text(t!("panels-opens-the-print-tab"))
+                    .clicked()
+                {
+                    add_printer = true;
+                }
             });
-        ui.label(RichText::new("Resin").color(look.pal.text_weak));
+        ui.label(RichText::new(t!("resin")).color(look.pal.text_weak));
         egui::ComboBox::from_id_salt("resin")
             .selected_text(resin_name)
             .width(220.0)
@@ -242,7 +263,7 @@ impl Workspace {
                 if !other.is_empty() {
                     ui.separator();
                     ui.label(
-                        RichText::new("No settings for this printer:")
+                        RichText::new(t!("panels-no-settings-for-this-printer"))
                             .small()
                             .color(look.pal.text_faint),
                     );
@@ -252,6 +273,16 @@ impl Workspace {
                         }
                     }
                 }
+                if !no_resins {
+                    ui.separator();
+                }
+                if ui
+                    .selectable_label(false, t!("panels-add-a-new-resin-item"))
+                    .on_hover_text(t!("panels-opens-the-resin-tab"))
+                    .clicked()
+                {
+                    add_resin = true;
+                }
             });
         if let Some(p) = new_printer {
             self.run(&format!("project.set_printer printer={}", quote(&p)));
@@ -259,6 +290,22 @@ impl Workspace {
         }
         if let Some(r) = new_resin {
             self.run(&format!("project.set_resin resin={}", quote(&r)));
+        }
+        // No printer or no resin yet: go where one is added and light that place up.
+        if add_printer {
+            self.resins.printer_form_open = true;
+            self.show_preset_tab(SettingsTab::Print, true);
+            self.log(
+                LineKind::Info,
+                "Add your printer under My printer: type its numbers, import a file, or open the printer folder",
+            );
+        }
+        if add_resin {
+            self.show_preset_tab(SettingsTab::Resin, true);
+            self.log(
+                LineKind::Info,
+                "Add your resin under My resin: save the settings of the Resin tab as yours, import a file, or open the resin folder",
+            );
         }
     }
 
@@ -275,44 +322,50 @@ impl Workspace {
     }
 
     fn layout_tools(&mut self, ui: &mut Ui, look: &Look, w: Option<f32>) {
-        widgets::section(ui, look, "Add");
-        if widgets::button_sized(ui, look, ButtonKind::Primary, "Import models…", w)
-            .on_hover_text("STL, OBJ or 3MF (Ctrl+I). You can also drop files on the window.")
+        widgets::section(ui, look, &t!("add"));
+        if widgets::button_sized(ui, look, ButtonKind::Primary, t!("panels-import-models"), w)
+            .on_hover_text(t!(
+                "panels-import-models-hint",
+                "key" => self.key_text("import")
+            ))
             .clicked()
         {
             self.open_dialog(Purpose::ImportModel);
         }
-        if widgets::button_sized(ui, look, ButtonKind::Normal, "Add test cube", w)
-            .on_hover_text("A 20 mm cube, handy for a first test print")
+        if widgets::button_sized(ui, look, ButtonKind::Normal, t!("panels-add-test-cube"), w)
+            .on_hover_text(t!("panels-add-test-cube-hint"))
             .clicked()
         {
             self.run("object.add_cube size=20");
         }
-        let hint = format!(
-            "Every model you exported, with its supports and settings, ready to open again ({})",
-            self.key_text("history")
+        let hint = t!(
+            "panels-open-from-print-history-hint",
+            "key" => self.key_text("history")
         );
-        if widgets::button_sized(ui, look, ButtonKind::Normal, "Open from print history…", w)
-            .on_hover_text(hint)
-            .clicked()
+        if widgets::button_sized(
+            ui,
+            look,
+            ButtonKind::Normal,
+            t!("panels-open-from-print-history"),
+            w,
+        )
+        .on_hover_text(hint)
+        .clicked()
         {
             self.show_history = true;
         }
 
         // The handles first, then what they can't do, in rows of equal buttons.
-        widgets::section(ui, look, "Transform");
+        widgets::section(ui, look, &t!("panels-transform"));
         ui.horizontal_wrapped(|ui| {
             for (mode, name, id) in [
-                (gizmo::Mode::Move, "Move", "mode_move"),
-                (gizmo::Mode::Rotate, "Rotate", "mode_rotate"),
-                (gizmo::Mode::Scale, "Scale", "mode_scale"),
+                (gizmo::Mode::Move, t!("panels-move"), "mode_move"),
+                (gizmo::Mode::Rotate, t!("panels-rotate"), "mode_rotate"),
+                (gizmo::Mode::Scale, t!("panels-scale"), "mode_scale"),
             ] {
                 let key = self.key_text(id);
-                if tab_button(ui, look, self.gizmo_mode == mode, name, false)
-                    .on_hover_text(format!(
-                        "{key} — drag the handles in the 3D view. Ctrl snaps. \
-                         Change keys in Keys (F1)."
-                    ))
+                if tab_button(ui, look, self.gizmo_mode == mode, &name, false)
+                    .on_hover_text(t!("panels-gizmo-hint", "key" => key))
                     .clicked()
                 {
                     self.gizmo_mode = mode;
@@ -320,7 +373,7 @@ impl Workspace {
             }
         });
         ui.label(
-            RichText::new("Drag a model to move it on the plate. Arrow keys nudge it.")
+            RichText::new(t!("panels-drag-a-model-to-move-it"))
                 .small()
                 .color(look.pal.text_faint),
         );
@@ -331,8 +384,16 @@ impl Workspace {
             ui,
             look,
             &[
-                ("On plate", "P. Put the model down on the build plate", on),
-                ("Center", "C. Move the model to the middle of the plate", on),
+                (
+                    t!("panels-on-plate"),
+                    t!("panels-on-plate-hint", "key" => self.key_text("on_plate")),
+                    on,
+                ),
+                (
+                    t!("panels-center"),
+                    t!("panels-center-hint", "key" => self.key_text("center")),
+                    on,
+                ),
             ],
         ) {
             Some(0) => self.run(&format!("object.drop id={id}")),
@@ -340,17 +401,13 @@ impl Workspace {
             None => {}
         }
         let busy = self.job_running();
-        let hint = format!(
-            "{}. Turn the model the best way up for printing: tilted on two axes, small layers \
-             that grow slowly, few overhangs, steady on its supports. More choices in Prepare.",
-            self.key_text("orient")
-        );
+        let hint = t!("panels-auto-orient-hint", "key" => self.key_text("orient"));
         if widgets::button_row(
             ui,
             look,
             &[(
-                "Auto orient",
-                &hint,
+                t!("panels-auto-orient"),
+                hint,
                 !busy && !self.doc().objects().is_empty(),
             )],
         )
@@ -363,11 +420,14 @@ impl Workspace {
             look,
             &[
                 (
-                    "Reset rotation",
-                    "Ctrl+R. Turn the model back to how it was imported",
+                    t!("panels-reset-rotation"),
+                    t!(
+                        "panels-reset-rotation-hint",
+                        "key" => self.key_text("reset_rotation")
+                    ),
                     on,
                 ),
-                ("Reset all", "Rotation and size as imported", on),
+                (t!("panels-reset-all"), t!("panels-reset-all-hint"), on),
             ],
         ) {
             Some(0) => self.run(&format!("object.reset id={id}")),
@@ -378,9 +438,9 @@ impl Workspace {
             ui,
             look,
             &[
-                ("Mirror X", "Alt+X", on),
-                ("Mirror Y", "Alt+Y", on),
-                ("Mirror Z", "Alt+Z", on),
+                (t!("panels-mirror-x"), t!("panels-mirror-x-hint"), on),
+                (t!("panels-mirror-y"), t!("panels-mirror-y-hint"), on),
+                (t!("panels-mirror-z"), t!("panels-mirror-z-hint"), on),
             ],
         ) {
             let axis = ["x", "y", "z"][i];
@@ -391,11 +451,14 @@ impl Workspace {
             look,
             &[
                 (
-                    "Duplicate",
-                    "Ctrl+D. A copy on a free place of the plate",
+                    t!("panels-duplicate"),
+                    t!(
+                        "panels-duplicate-hint",
+                        "key" => self.key_text("duplicate")
+                    ),
                     on,
                 ),
-                ("Delete", "Delete or X", on),
+                (t!("delete"), t!("panels-delete-hint"), on),
             ],
         ) {
             Some(0) => self.run(&format!("object.duplicate id={id}")),
@@ -403,19 +466,27 @@ impl Workspace {
             None => {}
         }
 
-        widgets::section(ui, look, "Plate");
+        widgets::section(ui, look, &t!("panels-plate"));
         let any = !self.doc().objects().is_empty();
         match widgets::button_row(
             ui,
             look,
             &[
                 (
-                    "Arrange all",
-                    "Shift+A. Place every model in neat rows",
+                    t!("panels-arrange-all"),
+                    t!("panels-arrange-all-hint", "key" => self.key_text("arrange")),
                     any,
                 ),
-                ("Undo", "Ctrl+Z", self.session().history.can_undo()),
-                ("Redo", "Ctrl+Shift+Z", self.session().history.can_redo()),
+                (
+                    t!("undo"),
+                    t!("panels-undo-hint"),
+                    self.session().history.can_undo(),
+                ),
+                (
+                    t!("redo"),
+                    t!("panels-redo-hint"),
+                    self.session().history.can_redo(),
+                ),
             ],
         ) {
             Some(0) => self.run("object.arrange"),
@@ -426,15 +497,15 @@ impl Workspace {
         let outside = self.outside_plate();
         if !outside.is_empty() {
             ui.label(
-                RichText::new(format!(
-                    "Outside the build volume: {}. Arrange, move or scale them before export.",
-                    outside.join(", ")
+                RichText::new(t!(
+                    "panels-outside-the-build-volume",
+                    "names" => outside.join(", ")
                 ))
                 .small()
                 .color(look.pal.error),
             );
         }
-        widgets::section(ui, look, "Objects");
+        widgets::section(ui, look, &t!("panels-objects"));
         self.scene_list(ui, look);
     }
 
@@ -442,7 +513,7 @@ impl Workspace {
         let doc = self.doc();
         let lib = library();
         let printer = doc.printer.as_deref().and_then(|p| lib.printer(p)).cloned();
-        widgets::section(ui, look, "Slice");
+        widgets::section(ui, look, &t!("panels-slice"));
         let e = doc.settings.print.exposure;
         let (layers, height) = doc
             .bounds()
@@ -464,37 +535,49 @@ impl Workspace {
         };
         info(
             ui,
-            "Printer",
+            &t!("printer"),
             printer.as_ref().map(|p| p.name()).unwrap_or("—".into()),
         );
         info(
             ui,
-            "File",
+            &t!("file"),
             printer
                 .as_ref()
                 .map(|p| format!(".{}", p.file.format))
                 .unwrap_or("—".into()),
         );
-        info(ui, "Layers", format!("{layers} × {} mm", e.layer_height_mm));
-        info(ui, "Height", format!("{height:.1} mm"));
         info(
             ui,
-            "Print time",
+            &t!("layers"),
+            format!("{layers} × {} mm", e.layer_height_mm),
+        );
+        info(ui, &t!("panels-height"), format!("{height:.1} mm"));
+        info(
+            ui,
+            &t!("panels-print-time"),
             format!("≈ {}", format_duration(time as f64)),
         );
         ui.add_space(6.0);
         if let Some(job) = &self.export_job {
             let f = job.fraction();
             ui.add(egui::ProgressBar::new(f).show_percentage().animate(true));
-            if widgets::button_sized(ui, look, ButtonKind::Normal, "Cancel (Esc)", w).clicked() {
+            if widgets::button_sized(ui, look, ButtonKind::Normal, t!("panels-cancel-esc"), w)
+                .clicked()
+            {
                 job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         } else {
             let can = !doc.objects().is_empty() && printer.is_some();
             ui.add_enabled_ui(can, |ui| {
-                if widgets::button_sized(ui, look, ButtonKind::Primary, "Slice & export…", w)
-                    .on_hover_text("Ctrl+E")
-                    .clicked()
+                if widgets::button_sized(
+                    ui,
+                    look,
+                    ButtonKind::Primary,
+                    t!("panels-slice-export"),
+                    w,
+                )
+                .on_hover_text(t!("panels-slice-export-hint"))
+                .clicked()
                 {
                     self.open_dialog(Purpose::Export);
                 }
@@ -503,15 +586,16 @@ impl Workspace {
         match &self.last_export {
             Some(Ok(r)) => {
                 ui.label(
-                    RichText::new(format!(
-                        "Saved {} — {} layers, {:.1} ml, ≈ {}",
-                        r.path
+                    RichText::new(t!(
+                        "panels-saved-line",
+                        "name" => r
+                            .path
                             .file_name()
                             .map(|n| n.to_string_lossy())
                             .unwrap_or_default(),
-                        r.layers,
-                        r.volume_ml,
-                        format_duration(r.print_time_s as f64)
+                        "layers" => r.layers.to_string(),
+                        "ml" => format!("{:.1}", r.volume_ml),
+                        "time" => format_duration(r.print_time_s as f64),
                     ))
                     .small()
                     .color(look.pal.text_weak),
@@ -522,15 +606,15 @@ impl Workspace {
             }
             None => {}
         }
-        widgets::section(ui, look, "Preview");
+        widgets::section(ui, look, &t!("panels-preview"));
         if widgets::button_sized(
             ui,
             look,
             ButtonKind::Normal,
             if self.preview.show {
-                "Show 3D view"
+                t!("panels-show-3d-view")
             } else {
-                "Show layers"
+                t!("panels-show-layers")
             },
             w,
         )
@@ -538,7 +622,7 @@ impl Workspace {
         {
             self.preview.show = !self.preview.show;
         }
-        widgets::section(ui, look, "Print history");
+        widgets::section(ui, look, &t!("panels-print-history"));
         let list = self
             .shell
             .history
@@ -547,7 +631,7 @@ impl Workspace {
             .unwrap_or_default();
         if list.is_empty() {
             ui.label(
-                RichText::new("Every export is saved here with a copy of the project.")
+                RichText::new(t!("panels-every-export-is-saved-here"))
                     .small()
                     .color(look.pal.text_faint),
             );
@@ -564,18 +648,20 @@ impl Workspace {
             );
             if ui
                 .selectable_label(false, label)
-                .on_hover_text(format!(
-                    "{} · {} layers · {}",
-                    r.date,
-                    r.layers,
-                    format_duration(r.print_time_s as f64)
+                .on_hover_text(t!(
+                    "panels-history-item-hint",
+                    "date" => r.date.clone(),
+                    "layers" => r.layers.to_string(),
+                    "time" => format_duration(r.print_time_s as f64),
                 ))
                 .clicked()
             {
                 self.show_history = true;
             }
         }
-        if widgets::button_sized(ui, look, ButtonKind::Normal, "Open history…", w).clicked() {
+        if widgets::button_sized(ui, look, ButtonKind::Normal, t!("panels-open-history"), w)
+            .clicked()
+        {
             self.show_history = true;
         }
     }
@@ -583,7 +669,7 @@ impl Workspace {
     /// Object list.
     pub fn scene_list(&mut self, ui: &mut Ui, look: &Look) {
         if self.doc().objects().is_empty() {
-            ui.label(RichText::new("No objects yet").color(look.pal.text_faint));
+            ui.label(RichText::new(t!("panels-no-objects-yet")).color(look.pal.text_faint));
             return;
         }
         let items: Vec<(ObjectId, String, usize)> = self
@@ -604,7 +690,12 @@ impl Workspace {
             } else {
                 tris.to_string()
             };
-            let text = RichText::new(format!("{name}   ·  {tris} tri")).color(color);
+            let text = RichText::new(t!(
+                "panels-scene-item",
+                "name" => name,
+                "tris" => tris
+            ))
+            .color(color);
             if ui.selectable_label(selected, text).clicked() {
                 self.selected = Some(id);
             }
@@ -617,8 +708,8 @@ impl Workspace {
     pub fn settings_panel(&mut self, ui: &mut Ui, look: &Look) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            for (tab, name) in SettingsTab::ALL {
-                if tab_button(ui, look, self.tab == tab, name, false).clicked() {
+            for (tab, _) in SettingsTab::ALL {
+                if tab_button(ui, look, self.tab == tab, &t!(tab.label_id()), false).clicked() {
                     self.tab = tab;
                 }
             }
@@ -645,11 +736,14 @@ impl Workspace {
         kind_name: &str,
         builtin: &[&str],
     ) {
-        let title = format!(
-            "{}{} presets",
-            kind_name[..1].to_uppercase(),
-            &kind_name[1..]
-        );
+        let title = match kind_name {
+            "exposure" => t!("panels-exposure-presets"),
+            "motion" => t!("panels-motion-presets"),
+            "layout" => t!("panels-layout-presets"),
+            "supports" => t!("panels-supports-presets"),
+            "hollow" => t!("panels-hollow-presets"),
+            other => format!("{}{} presets", other[..1].to_uppercase(), &other[1..]),
+        };
         widgets::section(ui, look, &title);
         let saved = copal_core::user_presets()
             .map(|u| u.list(kind))
@@ -658,7 +752,7 @@ impl Workspace {
         let mut delete = None;
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt(("preset-load", kind_name))
-                .selected_text("Load…")
+                .selected_text(t!("panels-load-ellipsis"))
                 .width(130.0)
                 .show_ui(ui, |ui| {
                     for b in builtin {
@@ -675,12 +769,15 @@ impl Workspace {
                         }
                     }
                     if builtin.is_empty() && saved.is_empty() {
-                        ui.label(RichText::new("Nothing saved yet").color(look.pal.text_faint));
+                        ui.label(
+                            RichText::new(t!("panels-nothing-saved-yet"))
+                                .color(look.pal.text_faint),
+                        );
                     }
                 });
             if !saved.is_empty() {
                 egui::ComboBox::from_id_salt(("preset-delete", kind_name))
-                    .selected_text("Delete…")
+                    .selected_text(t!("panels-delete-ellipsis"))
                     .width(100.0)
                     .show_ui(ui, |ui| {
                         for s in &saved {
@@ -692,14 +789,18 @@ impl Workspace {
             }
         });
         ui.horizontal(|ui| {
+            // The field takes what is left after the button, however long its text is.
+            let save = t!("save");
+            let gap = ui.spacing().item_spacing.x;
+            let w = (ui.available_width() - widgets::button_width(ui, look, &save) - gap).max(60.0);
             ui.add(
                 TextEdit::singleline(&mut self.preset_name)
-                    .hint_text("name")
-                    .desired_width(ui.available_width() - 70.0),
+                    .hint_text(t!("name"))
+                    .desired_width(w),
             );
             let ok = !self.preset_name.trim().is_empty();
             ui.add_enabled_ui(ok, |ui| {
-                if widgets::button(ui, look, ButtonKind::Normal, "Save").clicked() {
+                if widgets::button(ui, look, ButtonKind::Normal, save).clicked() {
                     let name = std::mem::take(&mut self.preset_name);
                     self.run(&format!("presets save {kind_name} {}", quote(name.trim())));
                 }
@@ -715,12 +816,22 @@ impl Workspace {
 
     fn resin_tab(&mut self, ui: &mut Ui, look: &Look) {
         let e = self.doc().settings.print.exposure;
-        widgets::section(ui, look, "Layers and exposure");
+        // With no resin chosen yet, the way to add one comes first.
+        let mine_first = self.doc().resin.is_none();
+        if mine_first {
+            self.my_resin_section(ui, look);
+        }
+        widgets::section(ui, look, &t!("panels-layers-and-exposure"));
         egui::Grid::new("exposure")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                row_label(ui, look, "Layer height", "Thickness of one layer");
+                row_label(
+                    ui,
+                    look,
+                    &t!("panels-layer-height"),
+                    &t!("panels-thickness-of-one-layer"),
+                );
                 num(
                     self,
                     ui,
@@ -733,7 +844,12 @@ impl Workspace {
                     " mm",
                 );
                 ui.end_row();
-                row_label(ui, look, "Exposure", "UV time for normal layers");
+                row_label(
+                    ui,
+                    look,
+                    &t!("panels-exposure"),
+                    &t!("panels-uv-time-for-normal-layers"),
+                );
                 num(
                     self,
                     ui,
@@ -749,8 +865,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Bottom layers",
-                    "First layers, exposed longer so the print sticks to the plate",
+                    &t!("panels-bottom-layers"),
+                    &t!("panels-bottom-layers-hint"),
                 );
                 num(
                     self,
@@ -764,7 +880,12 @@ impl Workspace {
                     "",
                 );
                 ui.end_row();
-                row_label(ui, look, "Bottom exposure", "UV time for bottom layers");
+                row_label(
+                    ui,
+                    look,
+                    &t!("panels-bottom-exposure"),
+                    &t!("panels-uv-time-for-bottom-layers"),
+                );
                 num(
                     self,
                     ui,
@@ -780,8 +901,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Transition layers",
-                    "Layers between bottom and normal, exposure steps down",
+                    &t!("panels-transition-layers"),
+                    &t!("panels-transition-layers-hint"),
                 );
                 num(
                     self,
@@ -795,7 +916,7 @@ impl Workspace {
                     "",
                 );
                 ui.end_row();
-                row_label(ui, look, "Light power", "UV PWM, 0–255");
+                row_label(ui, look, &t!("panels-light-power"), &t!("panels-uv-pwm"));
                 num(
                     self,
                     ui,
@@ -810,14 +931,16 @@ impl Workspace {
                 ui.end_row();
             });
         ui.label(
-            RichText::new("Exposure depends on your bottle, its color and the room temperature. Save what works as your own resin.")
+            RichText::new(t!("panels-exposure-depends-on-your-bottle"))
                 .small()
                 .color(look.pal.text_faint),
         );
         self.preset_row(ui, look, Kind::Exposure, "exposure", &[]);
-        widgets::section(ui, look, "Price");
+        widgets::section(ui, look, &t!("panels-price"));
         self.resin_price_editor(ui, look);
-        self.my_resin_section(ui, look);
+        if !mine_first {
+            self.my_resin_section(ui, look);
+        }
     }
 
     /// Price of the resin: amount, per kilogram or litre, currency, density. Saved with
@@ -828,12 +951,7 @@ impl Workspace {
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                row_label(
-                    ui,
-                    look,
-                    "Price",
-                    "What a bottle costs per kilogram or per litre. 0 = not known.",
-                );
+                row_label(ui, look, &t!("panels-price"), &t!("panels-price-hint"));
                 ui.horizontal(|ui| {
                     num(
                         self,
@@ -869,20 +987,20 @@ impl Workspace {
                             ));
                         }
                     }
-                    ui.label(RichText::new("per").color(look.pal.text_weak));
+                    ui.label(RichText::new(t!("panels-per")).color(look.pal.text_weak));
                     for (unit, name, hint) in [
                         (
                             copal_core::presets::PriceUnit::Kg,
-                            "kg",
-                            "Price of a kilogram",
+                            "kg".to_string(),
+                            t!("panels-price-of-a-kilogram"),
                         ),
                         (
                             copal_core::presets::PriceUnit::Liter,
-                            "litre",
-                            "Price of a litre",
+                            t!("panels-litre"),
+                            t!("panels-price-of-a-litre"),
                         ),
                     ] {
-                        if tab_button(ui, look, c.price_per == unit, name, false)
+                        if tab_button(ui, look, c.price_per == unit, &name, false)
                             .on_hover_text(hint)
                             .clicked()
                             && c.price_per != unit
@@ -897,12 +1015,7 @@ impl Workspace {
                     }
                 });
                 ui.end_row();
-                row_label(
-                    ui,
-                    look,
-                    "Density",
-                    "Grams per millilitre, for the weight. Most resins are 1.05 – 1.25.",
-                );
+                row_label(ui, look, &t!("panels-density"), &t!("panels-density-hint"));
                 num(
                     self,
                     ui,
@@ -920,11 +1033,16 @@ impl Workspace {
 
     fn print_tab(&mut self, ui: &mut Ui, look: &Look) {
         let m = self.doc().settings.print.motion;
-        widgets::section(ui, look, "Anti-aliasing");
+        // With no printer chosen yet, the way to add one comes first.
+        let mine_first = self.doc().printer.is_none();
+        if mine_first {
+            self.my_printer_section(ui, look);
+        }
+        widgets::section(ui, look, &t!("panels-anti-aliasing"));
         let mut aa = m.anti_aliasing;
         egui::ComboBox::from_id_salt("aa")
             .selected_text(if aa <= 1 {
-                "Off".to_string()
+                t!("off")
             } else {
                 format!("{aa}×")
             })
@@ -933,11 +1051,7 @@ impl Workspace {
                     ui.selectable_value(
                         &mut aa,
                         v,
-                        if v == 1 {
-                            "Off".to_string()
-                        } else {
-                            format!("{v}×")
-                        },
+                        if v == 1 { t!("off") } else { format!("{v}×") },
                     );
                 }
             });
@@ -945,10 +1059,10 @@ impl Workspace {
             self.run(&format!("print.set anti_aliasing={aa}"));
         }
         for (title, bottom) in [
-            ("Bottom layers: lift and retract", true),
-            ("Normal layers: lift and retract", false),
+            (t!("panels-bottom-layers-lift-and-retract"), true),
+            (t!("panels-normal-layers-lift-and-retract"), false),
         ] {
-            widgets::section(ui, look, title);
+            widgets::section(ui, look, &title);
             let p = if bottom { "bottom_" } else { "" };
             let (lift, lift_v, ret, ret_v, rest_e, rest_r) = if bottom {
                 (
@@ -969,25 +1083,58 @@ impl Workspace {
                     m.rest_after_retract_s,
                 )
             };
-            egui::Grid::new(("motion", bottom)).num_columns(3).spacing([6.0, 6.0]).show(ui, |ui| {
-                ui.label("");
-                ui.label(RichText::new("stage 1").small().color(look.pal.text_faint));
-                ui.label(RichText::new("stage 2").small().color(look.pal.text_faint));
-                ui.end_row();
-                for (label, key, pair, speed, suffix) in [
-                    ("Lift", "lift_mm", lift, 0.1, " mm"),
-                    ("Lift speed", "lift_speed", lift_v, 1.0, " mm/min"),
-                    ("Retract", "retract_mm", ret, 0.1, " mm"),
-                    ("Retract speed", "retract_speed", ret_v, 1.0, " mm/min"),
-                ] {
-                    row_label(ui, look, label, "Two-stage moves: the first stage is slow to peel gently. Stage 2 = 0 turns it off.");
-                    let k = format!("{p}{key}");
-                    for i in 0..2 {
-                        num(self, ui, "print", &k, Some((i, pair)), pair[i] as f64, speed, 0.0..=1000.0, suffix);
-                    }
+            egui::Grid::new(("motion", bottom))
+                .num_columns(3)
+                .spacing([6.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("");
+                    ui.label(
+                        RichText::new(t!("panels-stage-1"))
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
+                    ui.label(
+                        RichText::new(t!("panels-stage-2"))
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
                     ui.end_row();
-                }
-            });
+                    for (label, key, pair, speed, suffix) in [
+                        (t!("panels-lift"), "lift_mm", lift, 0.1, " mm"),
+                        (
+                            t!("panels-lift-speed"),
+                            "lift_speed",
+                            lift_v,
+                            1.0,
+                            " mm/min",
+                        ),
+                        (t!("panels-retract"), "retract_mm", ret, 0.1, " mm"),
+                        (
+                            t!("panels-retract-speed"),
+                            "retract_speed",
+                            ret_v,
+                            1.0,
+                            " mm/min",
+                        ),
+                    ] {
+                        row_label(ui, look, &label, &t!("panels-two-stage-moves"));
+                        let k = format!("{p}{key}");
+                        for i in 0..2 {
+                            num(
+                                self,
+                                ui,
+                                "print",
+                                &k,
+                                Some((i, pair)),
+                                pair[i] as f64,
+                                speed,
+                                0.0..=1000.0,
+                                suffix,
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
             egui::Grid::new(("rest", bottom))
                 .num_columns(2)
                 .spacing([8.0, 6.0])
@@ -995,8 +1142,8 @@ impl Workspace {
                     row_label(
                         ui,
                         look,
-                        "Wait after exposure",
-                        "Pause before the plate lifts",
+                        &t!("panels-wait-after-exposure"),
+                        &t!("panels-pause-before-the-plate-lifts"),
                     );
                     num(
                         self,
@@ -1013,8 +1160,8 @@ impl Workspace {
                     row_label(
                         ui,
                         look,
-                        "Wait after retract",
-                        "Pause before the next exposure, lets the resin settle",
+                        &t!("panels-wait-after-retract"),
+                        &t!("panels-pause-before-the-next-exposure"),
                     );
                     num(
                         self,
@@ -1031,7 +1178,7 @@ impl Workspace {
                 });
         }
         self.preset_row(ui, look, Kind::Motion, "motion", &[]);
-        widgets::section(ui, look, "Printer");
+        widgets::section(ui, look, &t!("printer"));
         if let Some(p) = self
             .doc()
             .printer
@@ -1040,47 +1187,57 @@ impl Workspace {
         {
             let px = p.pixel_mm();
             for line in [
-                format!(
-                    "{} × {} px, pixel {:.1} × {:.1} µm",
-                    p.screen.resolution[0],
-                    p.screen.resolution[1],
-                    px[0] * 1000.0,
-                    px[1] * 1000.0
+                t!(
+                    "panels-printer-screen",
+                    "w" => p.screen.resolution[0].to_string(),
+                    "h" => p.screen.resolution[1].to_string(),
+                    "pw" => format!("{:.1}", px[0] * 1000.0),
+                    "ph" => format!("{:.1}", px[1] * 1000.0),
                 ),
-                format!(
-                    "Build volume {:.1} × {:.1} × {:.0} mm",
-                    p.screen.size_mm[0], p.screen.size_mm[1], p.build.height_mm
+                t!(
+                    "panels-build-volume-line",
+                    "x" => format!("{:.1}", p.screen.size_mm[0]),
+                    "y" => format!("{:.1}", p.screen.size_mm[1]),
+                    "z" => format!("{:.0}", p.build.height_mm),
                 ),
-                format!("File .{} {}", p.file.format, p.file.format_version),
+                t!(
+                    "panels-file-line",
+                    "format" => p.file.format.to_string(),
+                    "version" => p.file.format_version.to_string(),
+                ),
             ] {
                 ui.label(RichText::new(line).small().color(look.pal.text_weak));
             }
+            if let Some(source) = p.sources.get("values") {
+                ui.label(
+                    RichText::new(t!("panels-source-line", "source" => source.clone()))
+                        .small()
+                        .color(look.pal.text_faint),
+                );
+            }
         }
-        self.my_printer_section(ui, look);
+        if !mine_first {
+            self.my_printer_section(ui, look);
+        }
     }
 
     fn layout_tab(&mut self, ui: &mut Ui, look: &Look) {
         let l = self.doc().settings.layout;
-        widgets::section(ui, look, "Moving models");
+        widgets::section(ui, look, &t!("panels-moving-models"));
         check(
             self,
             ui,
             "layout",
             "keep_on_plate",
             l.keep_on_plate,
-            "Keep models on the plate",
-            "After rotating or scaling, a model that stood on the plate stays on it",
+            &t!("panels-keep-models-on-the-plate"),
+            &t!("panels-keep-models-on-the-plate-hint"),
         );
         egui::Grid::new("layout")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                row_label(
-                    ui,
-                    look,
-                    "Spacing",
-                    "Gap between models for Arrange and new imports",
-                );
+                row_label(ui, look, &t!("panels-spacing"), &t!("panels-spacing-hint"));
                 num(
                     self,
                     ui,
@@ -1093,7 +1250,12 @@ impl Workspace {
                     " mm",
                 );
                 ui.end_row();
-                row_label(ui, look, "Move snap", "Step when Ctrl is held while moving");
+                row_label(
+                    ui,
+                    look,
+                    &t!("panels-move-snap"),
+                    &t!("panels-move-snap-hint"),
+                );
                 num(
                     self,
                     ui,
@@ -1109,8 +1271,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Rotate snap",
-                    "Step when Ctrl is held while rotating",
+                    &t!("panels-rotate-snap"),
+                    &t!("panels-rotate-snap-hint"),
                 );
                 num(
                     self,
@@ -1127,8 +1289,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Scale snap",
-                    "Step when Ctrl is held while scaling",
+                    &t!("panels-scale-snap"),
+                    &t!("panels-scale-snap-hint"),
                 );
                 num(
                     self,
@@ -1143,10 +1305,10 @@ impl Workspace {
                 );
                 ui.end_row();
             });
-        widgets::section(ui, look, "Handles");
+        widgets::section(ui, look, &t!("panels-handles"));
         let mut s = self.settings.clone();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Gizmo size").color(look.pal.text_weak));
+            ui.label(RichText::new(t!("panels-gizmo-size")).color(look.pal.text_weak));
             let (lo, hi) = copal_core::settings::GIZMO_SIZES;
             ui.add(egui::Slider::new(&mut s.gizmo_size, lo..=hi).step_by(0.1));
         });
@@ -1157,51 +1319,106 @@ impl Workspace {
     fn supports_tab(&mut self, ui: &mut Ui, look: &Look) {
         let s = self.doc().settings.supports;
         ui.label(
-            RichText::new("Used by automatic and manual supports. The overhang angle also colors the faces that need them.")
+            RichText::new(t!("panels-used-by-automatic-and-manual-supports"))
                 .small()
                 .color(look.pal.text_faint),
         );
-        widgets::section(ui, look, "Level");
+        widgets::section(ui, look, &t!("panels-level"));
         let level = copal_core::supports::SupportLevel::ALL
             .iter()
             .position(|l| *l == s.level);
-        if let Some(i) = widgets::choice_row(ui, look, &crate::prep::LEVELS, level)
+        if let Some(i) = widgets::choice_row(ui, look, &crate::prep::levels(), level)
             && copal_core::supports::SupportLevel::ALL[i] != s.level
         {
             self.set_support_level(copal_core::supports::SupportLevel::ALL[i]);
         }
-        widgets::section(ui, look, "Shape");
+        widgets::section(ui, look, &t!("panels-shape"));
+        use copal_core::presets::TipShape;
+        let shape = match s.tip_shape {
+            TipShape::Sphere => 0,
+            TipShape::Cone => 1,
+        };
+        if let Some(i) = widgets::choice_row(
+            ui,
+            look,
+            &[
+                (t!("panels-round-tip"), t!("panels-round-tip-hint")),
+                (t!("panels-flat-tip"), t!("panels-flat-tip-hint")),
+            ],
+            Some(shape),
+        ) {
+            let want = if i == 0 {
+                TipShape::Sphere
+            } else {
+                TipShape::Cone
+            };
+            if want != s.tip_shape {
+                self.run(&format!("supports.set tip_shape={}", want.name()));
+            }
+        }
         egui::Grid::new("supports")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                for (label, key, v, hint) in [
+                for (label, key, v, hint, low) in [
                     (
-                        "Tip diameter",
+                        t!("panels-tip-diameter"),
                         "tip_diameter_mm",
                         s.tip_diameter_mm,
-                        "Where the support touches the model",
+                        t!("panels-tip-diameter-hint"),
+                        0.05,
                     ),
                     (
-                        "Tip length",
+                        t!("panels-tip-length"),
                         "tip_length_mm",
                         s.tip_length_mm,
-                        "Length of the thin cone at the top",
+                        t!("panels-tip-length-hint"),
+                        0.05,
                     ),
                     (
-                        "Diameter",
+                        t!("panels-tip-depth"),
+                        "tip_embed_mm",
+                        s.tip_embed_mm,
+                        t!("panels-tip-depth-hint"),
+                        0.0,
+                    ),
+                    (
+                        t!("panels-break-point"),
+                        "tip_break_mm",
+                        s.tip_break_mm,
+                        t!("panels-break-point-hint"),
+                        0.0,
+                    ),
+                    (
+                        t!("panels-diameter"),
                         "diameter_mm",
                         s.diameter_mm,
-                        "Thickness of the support body",
+                        t!("panels-diameter-hint"),
+                        0.05,
                     ),
                     (
-                        "Base diameter",
+                        t!("panels-body-at-the-foot"),
+                        "body_base_diameter_mm",
+                        s.body_base_diameter_mm,
+                        t!("panels-body-at-the-foot-hint"),
+                        0.05,
+                    ),
+                    (
+                        t!("panels-foot-diameter"),
                         "base_diameter_mm",
                         s.base_diameter_mm,
-                        "Foot on the plate or the raft",
+                        t!("panels-foot-diameter-hint"),
+                        0.05,
+                    ),
+                    (
+                        t!("panels-foot-height"),
+                        "base_height_mm",
+                        s.base_height_mm,
+                        t!("panels-foot-height-hint"),
+                        0.0,
                     ),
                 ] {
-                    row_label(ui, look, label, hint);
+                    row_label(ui, look, &label, &hint);
                     num(
                         self,
                         ui,
@@ -1210,13 +1427,23 @@ impl Workspace {
                         None,
                         v as f64,
                         0.01,
-                        0.05..=10.0,
+                        low..=10.0,
                         " mm",
                     );
                     ui.end_row();
                 }
             });
-        widgets::section(ui, look, "Placement");
+        // A wider body at the foot has to keep clear of the model again.
+        let foot = s.body_base_diameter_mm;
+        if self
+            .prep
+            .foot_diameter_seen
+            .is_some_and(|seen| seen != foot)
+        {
+            self.regenerate_supports();
+        }
+        self.prep.foot_diameter_seen = Some(foot);
+        widgets::section(ui, look, &t!("panels-placement"));
         egui::Grid::new("supports2")
             .num_columns(2)
             .spacing([8.0, 6.0])
@@ -1224,8 +1451,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Overhang angle",
-                    "Downward faces flatter than this (from the plate) need supports",
+                    &t!("panels-overhang-angle"),
+                    &t!("panels-overhang-angle-hint"),
                 );
                 num(
                     self,
@@ -1242,8 +1469,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Density",
-                    "More or fewer supports for the same area",
+                    &t!("panels-density"),
+                    &t!("panels-density-supports-hint"),
                 );
                 num(
                     self,
@@ -1260,8 +1487,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Safe distance",
-                    "Keep support bodies this far from the model",
+                    &t!("panels-safe-distance"),
+                    &t!("panels-safe-distance-hint"),
                 );
                 num(
                     self,
@@ -1278,8 +1505,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Lift height",
-                    "Raise the model this much when supports are added",
+                    &t!("panels-lift-height"),
+                    &t!("panels-lift-height-hint"),
                 );
                 num(
                     self,
@@ -1293,7 +1520,12 @@ impl Workspace {
                     " mm",
                 );
                 ui.end_row();
-                row_label(ui, look, "Brace spacing", "Distance between cross braces");
+                row_label(
+                    ui,
+                    look,
+                    &t!("panels-brace-spacing"),
+                    &t!("panels-brace-spacing-hint"),
+                );
                 num(
                     self,
                     ui,
@@ -1313,8 +1545,8 @@ impl Workspace {
             "supports",
             "auto_bracing",
             s.auto_bracing,
-            "Brace automatic supports",
-            "Connect neighbouring supports with cross braces",
+            &t!("panels-brace-automatic-supports"),
+            &t!("panels-brace-automatic-supports-hint"),
         );
         check(
             self,
@@ -1322,8 +1554,8 @@ impl Workspace {
             "supports",
             "manual_bracing",
             s.manual_bracing,
-            "Brace supports added by hand",
-            "A new manual support connects to its neighbours",
+            &t!("panels-brace-supports-added-by-hand"),
+            &t!("panels-brace-supports-added-by-hand-hint"),
         );
         check(
             self,
@@ -1331,8 +1563,8 @@ impl Workspace {
             "supports",
             "auto_parent",
             s.auto_parent,
-            "Let close supports share a trunk",
-            "A support next to another leans over and joins it: fewer feet, a smaller base",
+            &t!("panels-let-close-supports-share-a-trunk"),
+            &t!("panels-let-close-supports-share-a-trunk-hint"),
         );
         check(
             self,
@@ -1340,12 +1572,12 @@ impl Workspace {
             "supports",
             "support_islands",
             s.support_islands,
-            "Support islands",
-            "Parts of a layer with nothing under them",
+            &t!("panels-support-islands"),
+            &t!("panels-support-islands-hint"),
         );
-        widgets::section(ui, look, "Base");
+        widgets::section(ui, look, &t!("panels-base"));
         let base = self.base_choice();
-        if let Some(i) = widgets::choice_row(ui, look, &crate::prep::BASES, Some(base))
+        if let Some(i) = widgets::choice_row(ui, look, &crate::prep::bases(), Some(base))
             && i != base
         {
             self.set_base(i);
@@ -1358,7 +1590,7 @@ impl Workspace {
                 if base != 0 {
                     return;
                 }
-                row_label(ui, look, "Thickness", "");
+                row_label(ui, look, &t!("panels-thickness"), "");
                 num(
                     self,
                     ui,
@@ -1371,12 +1603,7 @@ impl Workspace {
                     " mm",
                 );
                 ui.end_row();
-                row_label(
-                    ui,
-                    look,
-                    "Margin",
-                    "How far the raft reaches past the supports",
-                );
+                row_label(ui, look, &t!("panels-margin"), &t!("panels-margin-hint"));
                 num(
                     self,
                     ui,
@@ -1396,18 +1623,16 @@ impl Workspace {
     fn hollow_tab(&mut self, ui: &mut Ui, look: &Look) {
         let h = self.doc().settings.hollow;
         ui.label(
-            RichText::new(
-                "Used by Hollow and the drain holes in the Prepare step. Kept with the project.",
-            )
-            .small()
-            .color(look.pal.text_faint),
+            RichText::new(t!("panels-used-by-hollow-and-the-drain-holes"))
+                .small()
+                .color(look.pal.text_faint),
         );
-        widgets::section(ui, look, "Walls");
+        widgets::section(ui, look, &t!("panels-walls"));
         egui::Grid::new("hollow")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                row_label(ui, look, "Wall thickness", "");
+                row_label(ui, look, &t!("panels-wall-thickness"), "");
                 num(
                     self,
                     ui,
@@ -1423,8 +1648,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Precision",
-                    "Voxel size for the inner wall. Smaller is slower and finer.",
+                    &t!("panels-precision"),
+                    &t!("panels-precision-hint"),
                 );
                 num(
                     self,
@@ -1441,8 +1666,8 @@ impl Workspace {
                 row_label(
                     ui,
                     look,
-                    "Fill pockets under",
-                    "Closed hollows smaller than this are filled again: they would only trap resin. 0 keeps them all.",
+                    &t!("panels-fill-pockets-under"),
+                    &t!("panels-fill-pockets-under-hint"),
                 );
                 num(
                     self,
@@ -1457,12 +1682,12 @@ impl Workspace {
                 );
                 ui.end_row();
             });
-        widgets::section(ui, look, "Drain holes");
+        widgets::section(ui, look, &t!("panels-drain-holes"));
         egui::Grid::new("holes")
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                row_label(ui, look, "Diameter", "");
+                row_label(ui, look, &t!("panels-diameter"), "");
                 num(
                     self,
                     ui,
@@ -1475,7 +1700,7 @@ impl Workspace {
                     " mm",
                 );
                 ui.end_row();
-                row_label(ui, look, "Depth", "How deep a hole goes into the wall");
+                row_label(ui, look, &t!("panels-depth"), &t!("panels-depth-hint"));
                 num(
                     self,
                     ui,
@@ -1496,9 +1721,10 @@ impl Workspace {
     pub fn inspector(&mut self, ui: &mut Ui, look: &Look) {
         let Some(id) = self.selected else {
             ui.label(
-                RichText::new("Select an object to see its settings").color(look.pal.text_faint),
+                RichText::new(t!("panels-select-an-object-to-see-its-settings"))
+                    .color(look.pal.text_faint),
             );
-            widgets::section(ui, look, "Objects");
+            widgets::section(ui, look, &t!("panels-objects"));
             self.scene_list(ui, look);
             return;
         };
@@ -1518,9 +1744,12 @@ impl Workspace {
             ));
         }
         ui.label(
-            RichText::new(format!(
-                "{:.2} × {:.2} × {:.2} mm   ·   {tris} triangles",
-                size.x, size.y, size.z
+            RichText::new(t!(
+                "panels-object-size-line",
+                "x" => format!("{:.2}", size.x),
+                "y" => format!("{:.2}", size.y),
+                "z" => format!("{:.2}", size.z),
+                "tris" => tris.to_string(),
             ))
             .small()
             .color(look.pal.text_weak),
@@ -1565,10 +1794,17 @@ impl Workspace {
                     }
                     ui.end_row();
                 };
-                row(ui, "Position", &mut t.translation, 0.5, " mm", 0);
-                row(ui, "Rotation", &mut t.rotation_deg, 1.0, "°", 1);
-                row(ui, "Scale", &mut t.scale, 0.01, "", 2);
-                row(ui, "Size", &mut dims, 0.5, " mm", 3);
+                row(
+                    ui,
+                    &t!("panels-position"),
+                    &mut t.translation,
+                    0.5,
+                    " mm",
+                    0,
+                );
+                row(ui, &t!("panels-rotation"), &mut t.rotation_deg, 1.0, "°", 1);
+                row(ui, &t!("panels-scale"), &mut t.scale, 0.01, "", 2);
+                row(ui, &t!("panels-size"), &mut dims, 0.5, " mm", 3);
             });
         if let Some(i) = dims_changed
             && local[i] > 1e-6
@@ -1581,7 +1817,10 @@ impl Workspace {
                 .get_temp::<bool>(Id::unique("uniform-size"))
                 .unwrap_or(true)
         });
-        if ui.checkbox(&mut uniform, "Keep proportions").changed() {
+        if ui
+            .checkbox(&mut uniform, t!("panels-keep-proportions"))
+            .changed()
+        {
             ui.memory_mut(|m| m.data.insert_temp(Id::unique("uniform-size"), uniform));
         }
         if uniform && let Some(i) = dims_changed {
@@ -1611,7 +1850,7 @@ impl Workspace {
         if !active && let Some((eid, original)) = self.editing.take() {
             self.commit_transform(eid, original);
         }
-        widgets::section(ui, look, "Objects");
+        widgets::section(ui, look, &t!("panels-objects"));
         self.scene_list(ui, look);
     }
 
@@ -1626,18 +1865,18 @@ impl Workspace {
             .as_deref()
             .and_then(|p| lib.printer(p))
             .map(|p| p.model.clone())
-            .unwrap_or("no printer".into());
+            .unwrap_or(t!("panels-no-printer"));
         let resin = doc
             .resin
             .as_deref()
             .and_then(|r| lib.resin(r))
             .map(|r| r.name.clone())
-            .unwrap_or("no resin".into());
+            .unwrap_or(t!("panels-no-resin"));
         let file = self
             .session()
             .path()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "not saved".into());
+            .unwrap_or_else(|| t!("panels-not-saved"));
         let dirty = if self.session().is_dirty() {
             " •"
         } else {
@@ -1653,11 +1892,16 @@ impl Workspace {
                 .color(look.pal.accent_text),
         );
         ui.label(
-            RichText::new(format!(
-                "·  {printer}  ·  {resin}  ·  {} mm, {} s  ·  {layers} layers ≈ {}  ·  {file}{dirty}",
-                e.layer_height_mm,
-                e.exposure_s,
-                format_duration(doc.settings.print.estimate_time_s(layers) as f64)
+            RichText::new(t!(
+                "panels-status-line",
+                "printer" => printer,
+                "resin" => resin,
+                "height" => e.layer_height_mm.to_string(),
+                "exposure" => e.exposure_s.to_string(),
+                "layers" => layers.to_string(),
+                "time" => format_duration(doc.settings.print.estimate_time_s(layers) as f64),
+                "file" => file,
+                "dirty" => dirty,
             ))
             .small()
             .color(look.pal.text_faint),
@@ -1812,7 +2056,7 @@ impl Workspace {
     pub fn settings_window(&mut self, ctx: &egui::Context, look: &Look) {
         let mut open = self.show_settings;
         let mut s: Settings = self.settings.clone();
-        egui::Window::new("Settings")
+        egui::Window::new(t!("settings"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -1822,100 +2066,168 @@ impl Workspace {
                     ui.checkbox(v, label).on_hover_text(hint);
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    widgets::section(ui, look, "Look");
-                    ui.radio_value(&mut s.theme, ThemeStyle::Default, "Default — calm colors, orange outlines");
-                    ui.radio_value(&mut s.theme, ThemeStyle::Art, "Art — amber crystal borders");
+                    widgets::section(ui, look, &t!("panels-look"));
+                    ui.radio_value(
+                        &mut s.theme,
+                        ThemeStyle::Default,
+                        t!("panels-theme-default"),
+                    );
+                    ui.radio_value(&mut s.theme, ThemeStyle::Art, t!("panels-theme-art"));
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut s.mode, ColorMode::Dark, "Dark");
-                        ui.radio_value(&mut s.mode, ColorMode::Light, "Light");
+                        ui.radio_value(&mut s.mode, ColorMode::Dark, t!("panels-dark"));
+                        ui.radio_value(&mut s.mode, ColorMode::Light, t!("panels-light"));
+                    });
+                    ui.label(t!("language"));
+                    ui.horizontal(|ui| {
+                        for (lang, id) in [
+                            (Language::Auto, "language-auto"),
+                            (Language::En, "language-en"),
+                            (Language::Ru, "language-ru"),
+                        ] {
+                            ui.radio_value(&mut s.language, lang, t!(id));
+                        }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Interface size");
+                        ui.label(t!("panels-interface-size"));
                         ui.add(egui::Slider::new(&mut s.ui_scale, 0.7..=2.0).step_by(0.05));
                     });
 
-                    widgets::section(ui, look, "3D view");
+                    widgets::section(ui, look, &t!("panels-3d-view"));
                     ui.horizontal(|ui| {
-                        ui.label("Gizmo size");
+                        ui.label(t!("panels-gizmo-size"));
                         let (lo, hi) = copal_core::settings::GIZMO_SIZES;
                         ui.add(egui::Slider::new(&mut s.gizmo_size, lo..=hi).step_by(0.1));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Turn speed");
+                        ui.label(t!("panels-turn-speed"));
                         ui.add(egui::Slider::new(&mut s.orbit_speed, 0.3..=3.0).step_by(0.1));
                     });
-                    check(ui, "Grid on the plate", "The lines every 10 mm", &mut s.show_grid);
-                    check(ui, "Build volume", "The box of the printer's build volume", &mut s.show_build_volume);
-                    check(ui, "Color overhangs", "Faces that need supports are colored", &mut s.show_overhangs);
                     check(
                         ui,
-                        "From below: only the base outline",
-                        "Seen from under the plate, the plate hides everything: only the outline of the base of the supports is drawn",
+                        &t!("panels-grid-on-the-plate"),
+                        &t!("panels-grid-on-the-plate-hint"),
+                        &mut s.show_grid,
+                    );
+                    check(
+                        ui,
+                        &t!("panels-build-volume"),
+                        &t!("panels-build-volume-hint"),
+                        &mut s.show_build_volume,
+                    );
+                    check(
+                        ui,
+                        &t!("panels-color-overhangs"),
+                        &t!("panels-color-overhangs-hint"),
+                        &mut s.show_overhangs,
+                    );
+                    check(
+                        ui,
+                        &t!("panels-from-below-only-the-base-outline"),
+                        &t!("panels-from-below-only-the-base-outline-hint"),
                         &mut s.outline_below_plate,
                     );
-                    check(ui, "Turn the view the other way", "Orbit with the mouse inverted", &mut s.invert_orbit);
-                    check(ui, "Wheel up zooms out", "Zoom with the wheel inverted", &mut s.invert_zoom);
+                    check(
+                        ui,
+                        &t!("panels-turn-the-view-the-other-way"),
+                        &t!("panels-turn-the-view-the-other-way-hint"),
+                        &mut s.invert_orbit,
+                    );
+                    check(
+                        ui,
+                        &t!("panels-wheel-up-zooms-out"),
+                        &t!("panels-wheel-up-zooms-out-hint"),
+                        &mut s.invert_zoom,
+                    );
 
-                    widgets::section(ui, look, "Prepare");
+                    widgets::section(ui, look, &t!("panels-prepare"));
                     ui.horizontal(|ui| {
-                        ui.label("Support level of a new project");
-                        for level in copal_core::supports::SupportLevel::ALL {
-                            ui.radio_value(&mut s.default_support_level, level, level.name());
+                        ui.label(t!("panels-support-level-of-a-new-project"));
+                        let names = crate::prep::levels();
+                        for (i, level) in copal_core::supports::SupportLevel::ALL
+                            .into_iter()
+                            .enumerate()
+                        {
+                            ui.radio_value(&mut s.default_support_level, level, names[i].0.clone());
                         }
                     });
                     check(
                         ui,
-                        "Check islands after adding supports",
-                        "Looks for parts that would print in mid-air every time supports are added",
+                        &t!("panels-check-islands-after-adding-supports"),
+                        &t!("panels-check-islands-after-adding-supports-hint"),
                         &mut s.check_islands_after_supports,
                     );
 
-                    widgets::section(ui, look, "Files");
+                    widgets::section(ui, look, &t!("panels-files"));
                     ui.horizontal(|ui| {
-                        ui.label("Autosave every");
-                        ui.add(egui::Slider::new(&mut s.autosave_minutes, 0..=120).suffix(" min"));
+                        ui.label(t!("panels-autosave-every"));
+                        ui.add(
+                            egui::Slider::new(&mut s.autosave_minutes, 0..=120)
+                                .suffix(t!("panels-min-short")),
+                        );
                     });
                     ui.label(
-                        RichText::new("A copy of an unsaved project goes to the data folder as autosave.copal")
+                        RichText::new(t!("panels-autosave-copy"))
                             .small()
                             .color(look.pal.text_faint),
                     );
-                    check(ui, "Remember the last folder", "File dialogs start where you were last", &mut s.remember_last_folder);
-                    check(ui, "Ask before overwriting", "An export never overwrites a file without asking", &mut s.export_ask_overwrite);
+                    check(
+                        ui,
+                        &t!("panels-remember-the-last-folder"),
+                        &t!("panels-remember-the-last-folder-hint"),
+                        &mut s.remember_last_folder,
+                    );
+                    check(
+                        ui,
+                        &t!("panels-ask-before-overwriting"),
+                        &t!("panels-ask-before-overwriting-hint"),
+                        &mut s.export_ask_overwrite,
+                    );
 
-                    widgets::section(ui, look, "Print history and slicing");
+                    widgets::section(ui, look, &t!("panels-print-history-and-slicing"));
                     ui.horizontal(|ui| {
-                        ui.label("Exports kept in the history");
-                        ui.add(egui::Slider::new(&mut s.history_limit, 0..=2000).suffix(" (0 = all)"));
+                        ui.label(t!("panels-exports-kept-in-the-history"));
+                        ui.add(
+                            egui::Slider::new(&mut s.history_limit, 0..=2000)
+                                .suffix(format!(" {}", t!("panels-zero-means-all"))),
+                        );
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Threads for slicing");
-                        ui.add(egui::Slider::new(&mut s.slice_threads, 0..=64).suffix(" (0 = all)"));
+                        ui.label(t!("panels-threads-for-slicing"));
+                        ui.add(
+                            egui::Slider::new(&mut s.slice_threads, 0..=64)
+                                .suffix(format!(" {}", t!("panels-zero-means-all"))),
+                        );
                     });
                     ui.label(
-                        RichText::new("The number of threads applies from the next start")
+                        RichText::new(t!("panels-threads-apply-from-the-next-start"))
                             .small()
                             .color(look.pal.text_faint),
                     );
 
-                    widgets::section(ui, look, "Console");
+                    widgets::section(ui, look, &t!("console"));
                     ui.horizontal(|ui| {
-                        ui.label("Lines kept");
+                        ui.label(t!("panels-lines-kept"));
                         ui.add(egui::Slider::new(&mut s.console_lines, 100..=10_000));
                     });
 
-                    widgets::section(ui, look, "Keyboard");
-                    if widgets::button(ui, look, ButtonKind::Normal, "Show shortcuts")
-                        .on_hover_text("Every key Copal listens to (F1)")
+                    widgets::section(ui, look, &t!("panels-keyboard"));
+                    if widgets::button(ui, look, ButtonKind::Normal, t!("panels-show-shortcuts"))
+                        .on_hover_text(t!("panels-show-shortcuts-hint"))
                         .clicked()
                     {
                         self.show_hotkeys = true;
                     }
                     ui.add_space(8.0);
-                    let where_ = Settings::path().map(|p| p.display().to_string()).unwrap_or_default();
-                    ui.label(RichText::new(format!("Saved to {where_}")).small().color(look.pal.text_faint));
+                    let where_ = Settings::path()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
                     ui.label(
-                        RichText::new("Also: `settings` in the console or copal-cli, e.g. settings theme=art mode=light")
+                        RichText::new(t!("panels-saved-to", "path" => where_))
+                            .small()
+                            .color(look.pal.text_faint),
+                    );
+                    ui.label(
+                        RichText::new(t!("panels-also-settings-in-the-console"))
                             .small()
                             .color(look.pal.text_faint),
                     );
@@ -1938,7 +2250,7 @@ impl Workspace {
         let mut open = true;
         let mut close = false;
         let mut history = false;
-        egui::Window::new("Ready to print")
+        egui::Window::new(t!("panels-ready-to-print"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -1969,51 +2281,55 @@ impl Workspace {
                         row_label(
                             ui,
                             look,
-                            "Print time",
-                            "Estimated from exposure, waits and lift speeds",
+                            &t!("panels-print-time"),
+                            &t!("panels-print-time-hint"),
                         );
                         ui.label(big(format_duration(r.print_time_s as f64)));
                         ui.end_row();
-                        row_label(ui, look, "Layers", "");
-                        ui.label(big(format!("{} · {:.1} mm high", r.layers, r.height_mm)));
+                        row_label(ui, look, &t!("layers"), "");
+                        ui.label(big(t!(
+                            "panels-layers-high",
+                            "layers" => r.layers.to_string(),
+                            "height" => format!("{:.1}", r.height_mm),
+                        )));
+                        ui.end_row();
+                        row_label(ui, look, &t!("resin"), &t!("panels-resin-hint"));
+                        ui.label(big(format!("{:.1} ml", r.volume_ml)));
+                        ui.end_row();
+                        row_label(ui, look, &t!("panels-weight"), &t!("panels-weight-hint"));
+                        ui.label(big(format!("{:.0} g", cost.weight_g(r.volume_ml))));
                         ui.end_row();
                         row_label(
                             ui,
                             look,
-                            "Resin",
-                            "Everything that prints: models, supports and base",
+                            &t!("panels-price"),
+                            &t!("panels-price-summary-hint"),
                         );
-                        ui.label(big(format!("{:.1} ml", r.volume_ml)));
-                        ui.end_row();
-                        row_label(ui, look, "Weight", "Resin volume × density (Resin tab)");
-                        ui.label(big(format!("{:.0} g", cost.weight_g(r.volume_ml))));
-                        ui.end_row();
-                        row_label(ui, look, "Price", "Resin volume × resin price (Resin tab)");
                         match cost.price(r.volume_ml) {
                             Some(p) => ui.label(big(format!(
                                 "≈ {p:.2} {}",
                                 widgets::currency_text(ui.ctx(), cost.currency.as_str())
                             ))),
                             None => ui.label(
-                                RichText::new("type the resin price below")
+                                RichText::new(t!("panels-type-the-resin-price-below"))
                                     .color(look.pal.text_faint),
                             ),
                         };
                         ui.end_row();
                     });
                 ui.add_space(4.0);
-                egui::CollapsingHeader::new(RichText::new("Resin price").color(look.pal.text_weak))
-                    .default_open(cost.resin_price <= 0.0)
-                    .show(ui, |ui| self.resin_price_editor(ui, look));
+                egui::CollapsingHeader::new(
+                    RichText::new(t!("panels-resin-price")).color(look.pal.text_weak),
+                )
+                .default_open(cost.resin_price <= 0.0)
+                .show(ui, |ui| self.resin_price_editor(ui, look));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if widgets::button(ui, look, ButtonKind::Primary, "OK").clicked() {
+                    if widgets::button(ui, look, ButtonKind::Primary, t!("ok")).clicked() {
                         close = true;
                     }
-                    if widgets::button(ui, look, ButtonKind::Normal, "Print history")
-                        .on_hover_text(
-                            "Every export with a copy of the project, supports and settings",
-                        )
+                    if widgets::button(ui, look, ButtonKind::Normal, t!("panels-print-history"))
+                        .on_hover_text(t!("panels-print-history-hint"))
                         .clicked()
                     {
                         history = true;
@@ -2044,18 +2360,22 @@ impl Workspace {
             &'static str,
             Option<copal_core::prints::PrintRecord>,
         )> = Vec::new();
-        egui::Window::new("Print history")
+        egui::Window::new(t!("panels-print-history"))
             .open(&mut open)
             .default_size([620.0, 520.0])
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new(format!("{} exports · {}", list.len(), h.dir.display()))
-                        .small()
-                        .color(look.pal.text_faint),
+                    RichText::new(t!(
+                        "panels-exports-line",
+                        "n" => list.len().to_string(),
+                        "dir" => h.dir.display().to_string(),
+                    ))
+                    .small()
+                    .color(look.pal.text_faint),
                 );
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if list.is_empty() {
-                        ui.label(RichText::new("Nothing yet. Every export lands here with a copy of the project.").color(look.pal.text_faint));
+                        ui.label(RichText::new(t!("panels-nothing-yet-every-export-lands-here")).color(look.pal.text_faint));
                     }
                     for r in &list {
                         ui.separator();
@@ -2082,31 +2402,35 @@ impl Workspace {
                                 let name = r.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                                 ui.label(RichText::new(&name).strong().color(look.pal.text));
                                 ui.label(
-                                    RichText::new(format!(
-                                        "{} · {} · {}",
-                                        r.date.get(..16).unwrap_or(&r.date).replace('T', " "),
-                                        r.printer.as_deref().unwrap_or("-"),
-                                        r.resin.as_deref().unwrap_or("no resin")
+                                    RichText::new(t!(
+                                        "panels-history-line",
+                                        "date" => r.date.get(..16).unwrap_or(&r.date).replace('T', " "),
+                                        "printer" => r.printer.as_deref().unwrap_or("-"),
+                                        "resin" => r
+                                            .resin
+                                            .clone()
+                                            .unwrap_or_else(|| t!("panels-no-resin")),
                                     ))
                                     .small()
                                     .color(look.pal.text_weak),
                                 );
+                                let extra = match r.price {
+                                    Some(p) => format!(" · {:.0} g · {p:.2} {}", r.weight_g, widgets::currency_text(ui.ctx(), &r.currency)),
+                                    None if r.weight_g > 0.0 => format!(" · {:.0} g", r.weight_g),
+                                    None => String::new(),
+                                };
                                 ui.label(
-                                    RichText::new(format!(
-                                        "{} layers × {} mm · {:.1} mm · {:.1} ml{} · ≈ {} · exposure {} s, bottom {} × {} s",
-                                        r.layers,
-                                        r.layer_height_mm,
-                                        r.height_mm,
-                                        r.volume_ml,
-                                        match r.price {
-                                            Some(p) => format!(" · {:.0} g · {p:.2} {}", r.weight_g, widgets::currency_text(ui.ctx(), &r.currency)),
-                                            None if r.weight_g > 0.0 => format!(" · {:.0} g", r.weight_g),
-                                            None => String::new(),
-                                        },
-                                        format_duration(r.print_time_s as f64),
-                                        r.exposure_s,
-                                        r.bottom_layers,
-                                        r.bottom_exposure_s
+                                    RichText::new(t!(
+                                        "panels-history-details",
+                                        "layers" => r.layers.to_string(),
+                                        "layer_height" => r.layer_height_mm.to_string(),
+                                        "height" => format!("{:.1}", r.height_mm),
+                                        "volume" => format!("{:.1}", r.volume_ml),
+                                        "extra" => extra,
+                                        "time" => format_duration(r.print_time_s as f64),
+                                        "exposure" => r.exposure_s.to_string(),
+                                        "bottom_layers" => r.bottom_layers.to_string(),
+                                        "bottom_exposure" => r.bottom_exposure_s.to_string(),
                                     ))
                                     .small()
                                     .color(look.pal.text_weak),
@@ -2116,13 +2440,19 @@ impl Workspace {
                                     let mut changed = false;
                                     for n in 1..=5u8 {
                                         let on = r.rating.is_some_and(|x| x >= n);
-                                        if star(ui, look, on).on_hover_text(format!("{n} of 5")).clicked() {
+                                        if star(ui, look, on)
+                                            .on_hover_text(t!("panels-rating-of-5", "n" => n.to_string()))
+                                            .clicked()
+                                        {
                                             rec.rating = if r.rating == Some(n) { None } else { Some(n) };
                                             changed = true;
                                         }
                                     }
                                     ui.add_space(8.0);
-                                    for (o, label) in [(Outcome::Good, "Printed well"), (Outcome::Failed, "Failed")] {
+                                    for (o, label) in [
+                                        (Outcome::Good, t!("panels-printed-well")),
+                                        (Outcome::Failed, t!("panels-failed")),
+                                    ] {
                                         if ui.selectable_label(r.outcome == Some(o), label).clicked() {
                                             rec.outcome = if r.outcome == Some(o) { None } else { Some(o) };
                                             changed = true;
@@ -2133,23 +2463,23 @@ impl Workspace {
                                     }
                                 });
                                 let note = self.history_note.entry(r.id.clone()).or_insert_with(|| r.note.clone());
-                                let resp = ui.add(TextEdit::singleline(note).hint_text("note: what went right or wrong").desired_width(f32::INFINITY));
+                                let resp = ui.add(TextEdit::singleline(note).hint_text(t!("panels-note-hint")).desired_width(f32::INFINITY));
                                 if resp.lost_focus() && *note != r.note {
                                     let mut rec = r.clone();
                                     rec.note = note.clone();
                                     actions.push((r.id.clone(), "update", Some(rec)));
                                 }
                                 ui.horizontal(|ui| {
-                                    if widgets::button(ui, look, ButtonKind::Normal, "Open project")
-                                        .on_hover_text("The project exactly as it was sliced, as a new unsaved copy")
+                                    if widgets::button(ui, look, ButtonKind::Normal, t!("panels-open-project"))
+                                        .on_hover_text(t!("panels-open-project-hint"))
                                         .clicked()
                                     {
                                         actions.push((r.id.clone(), "open", None));
                                     }
-                                    if widgets::button(ui, look, ButtonKind::Normal, "Show folder").clicked() {
+                                    if widgets::button(ui, look, ButtonKind::Normal, t!("panels-show-folder")).clicked() {
                                         actions.push((r.id.clone(), "folder", None));
                                     }
-                                    if widgets::button(ui, look, ButtonKind::Normal, "Remove").clicked() {
+                                    if widgets::button(ui, look, ButtonKind::Normal, t!("remove")).clicked() {
                                         actions.push((r.id.clone(), "remove", None));
                                     }
                                 });

@@ -550,8 +550,12 @@ impl HoleCheck {
         }
         if !self.blind.is_empty() {
             parts.push(format!(
-                "{} holes end in the wall: make them deeper or move them",
-                self.blind.len()
+                "{} end in the wall: make them deeper or move them",
+                if self.blind.len() == 1 {
+                    "1 hole".to_string()
+                } else {
+                    format!("{} holes", self.blind.len())
+                }
             ));
         }
         if self.single > 0 && self.closed == 0 {
@@ -648,6 +652,9 @@ pub struct PreparedObject {
     pub notes: Vec<String>,
     /// Problems that are left, e.g. islands without support.
     pub warnings: Vec<String>,
+    /// How each step went: orientation, hollow, drain holes, supports (in this order). `None`:
+    /// the step was not asked for or had nothing to do.
+    pub steps: [Option<bool>; 4],
 }
 
 /// Makes one object ready to print: orientation, hollow, drain holes, supports, and a check at
@@ -659,6 +666,7 @@ pub fn prepare_object(
 ) -> Result<PreparedObject, CommandError> {
     let mut work = doc.clone();
     let (mut notes, mut warnings) = (Vec::new(), Vec::new());
+    let mut steps = [None; 4];
     let mut turned = false;
     if let Some(goal) = opts.orient {
         let found = orient_object(&work, id, goal)?;
@@ -683,6 +691,7 @@ pub fn prepare_object(
             found.before.height,
             found.after.height,
         ));
+        steps[0] = Some(true);
     }
     let h = work.settings.hollow;
     if opts.hollow && work.object(id).is_some_and(|o| o.prep.cavity.is_none()) {
@@ -705,38 +714,57 @@ pub fn prepare_object(
         }
     }
     let hollow = work.object(id).is_some_and(|o| o.prep.cavity.is_some());
+    if opts.hollow {
+        steps[1] = Some(hollow);
+    }
+    let mut holes_ok = true;
     if opts.holes && hollow {
-        // Holes made for another orientation are no longer at the lowest points.
-        let stale = turned || work.object(id).is_some_and(|o| o.prep.holes.is_empty());
+        // Holes made for another orientation are no longer at the lowest points. Holes placed
+        // by hand stay: they belong to the model.
+        let stale = turned
+            || work
+                .object(id)
+                .is_some_and(|o| o.prep.holes.is_empty() || o.prep.holes.iter().any(|h| h.auto));
         if stale {
-            let edit = |op: HoleOp| EditHoles {
-                id,
-                op,
-                text: String::new(),
-            };
-            edit(HoleOp::Clear).apply(&mut work)?;
-            // Standing on supports, so the holes come out where they will print.
-            if let Some(o) = work.object_mut(id)
-                && let Some(b) = o.world_bounds()
-            {
-                o.transform.translation.z += lift_target(doc) - b.min.z;
-            }
-            match edit(HoleOp::Auto {
-                count: 2,
-                diameter: None,
-            })
-            .apply(&mut work)
-            {
-                Ok(_) => notes.push(format!(
-                    "{} drain holes at the lowest points of the hollow",
-                    work.object(id).map_or(0, |o| o.prep.holes.len())
-                )),
-                Err(e) => warnings.push(e.to_string()),
+            let done = auto_holes(&work, id, 0, None);
+            match done {
+                Ok(done) => {
+                    notes.push(format!(
+                        "{} drain holes: {} at the lowest points of the hollow, {} for air",
+                        done.holes.len(),
+                        done.drains,
+                        done.air
+                    ));
+                    holes_ok = done.missed == 0;
+                    if done.missed > 0 {
+                        warnings.push(format!(
+                            "{} pools of resin got no hole: the model is too thin or too small there",
+                            done.missed
+                        ));
+                    }
+                    EditHoles {
+                        id,
+                        op: HoleOp::Auto {
+                            max: 0,
+                            diameter: None,
+                        },
+                        text: String::new(),
+                        precomputed: Some(Arc::new(done)),
+                    }
+                    .apply(&mut work)?;
+                }
+                Err(e) => {
+                    holes_ok = false;
+                    warnings.push(e.to_string());
+                }
             }
         }
     }
     if hollow {
         let check = hole_check(&work, id)?;
+        if opts.holes {
+            steps[2] = Some(holes_ok && check.ok());
+        }
         if !check.ok() {
             let holes = work.object(id).map_or(0, |o| o.prep.holes.len());
             warnings.push(check.summary(holes));
@@ -744,6 +772,7 @@ pub fn prepare_object(
     }
     if let Some(mode) = opts.supports {
         let (set, position) = auto_supports(&work, id, mode)?;
+        let placed = !set.is_empty();
         notes.push(format!(
             "{} supports, {} braces",
             set.supports.len(),
@@ -756,6 +785,7 @@ pub fn prepare_object(
         }
         .apply(&mut work)?;
         let left = unsupported_islands(&work, id)?;
+        steps[3] = Some(placed && left.is_empty());
         if left.is_empty() {
             notes.push("every island is supported".into());
         } else {
@@ -771,6 +801,7 @@ pub fn prepare_object(
         prep: o.prep.clone(),
         notes,
         warnings,
+        steps,
     })
 }
 
@@ -978,10 +1009,12 @@ pub enum HoleOp {
         diameter: f32,
         depth: Option<f32>,
     },
-    /// Holes at the lowest points of every separate hollow (`count` for each). `None` takes the
-    /// diameter from the settings.
+    /// Drain holes for every pool of resin in every separate hollow, placed by the shape of the
+    /// hollow (see `copal_supports::hollow::place_drain_holes`). `max` limits the holes of one
+    /// hollow (0: as many as it needs). `None` takes the diameter from the settings. Holes
+    /// placed by hand stay.
     Auto {
-        count: usize,
+        max: usize,
         diameter: Option<f32>,
     },
     Remove(usize),
@@ -989,11 +1022,110 @@ pub enum HoleOp {
     Unhollow,
 }
 
+/// What "Auto holes" found for one object.
+#[derive(Debug, Clone, Default)]
+pub struct AutoHoles {
+    /// The holes the object gets: the ones placed by hand, then the new automatic ones.
+    pub holes: Vec<DrainHole>,
+    /// Pools of resin in the hollows (each needs a hole of its own).
+    pub pools: usize,
+    /// Pools that got no hole: no spot on the model was good enough.
+    pub missed: usize,
+    /// Holes at the lowest points of the pools, and holes for air.
+    pub drains: usize,
+    pub air: usize,
+}
+
+/// Computes the drain holes of an object: every pool of resin in its hollows gets a hole at its
+/// lowest point, big pools a second one for air. Nothing is changed; apply the result with
+/// [`EditHoles`] and [`HoleOp::Auto`]. Runs in the background in the apps.
+pub fn auto_holes(
+    doc: &Document,
+    id: ObjectId,
+    max: usize,
+    diameter: Option<f32>,
+) -> Result<AutoHoles, CommandError> {
+    let o = doc.object(id).ok_or(CommandError::NoSuchObject(id))?;
+    let hollow = o.prep.cavity.as_ref().ok_or_else(|| {
+        CommandError::Invalid(format!(
+            "object {id} is not hollow: hollow it first (object.hollow id={id})"
+        ))
+    })?;
+    let diameter = diameter.unwrap_or(doc.settings.hollow.drain_hole_diameter_mm);
+    let m = o.transform.matrix();
+    let inv = m.inverse();
+    // Holes placed by hand stay and are kept clear.
+    let hand: Vec<copal_supports::hollow::AutoHole> = o
+        .prep
+        .holes
+        .iter()
+        .filter(|h| !h.auto)
+        .map(|h| copal_supports::hollow::AutoHole {
+            point: m.transform_point3(h.point),
+            dir: m.transform_vector3(h.dir).normalize_or(Vec3::NEG_Z),
+            depth: h.depth,
+            kind: copal_supports::hollow::HoleKind::Air,
+        })
+        .collect();
+    let plan = copal_supports::hollow::place_drain_holes(
+        &object_bvh(o),
+        &bvh_at(hollow, m),
+        diameter,
+        max,
+        &hand,
+    );
+    let mut holes: Vec<DrainHole> = o.prep.holes.iter().filter(|h| !h.auto).cloned().collect();
+    let drains = plan
+        .holes
+        .iter()
+        .filter(|h| h.kind == copal_supports::hollow::HoleKind::Drain)
+        .count();
+    for h in &plan.holes {
+        holes.push(DrainHole {
+            point: inv.transform_point3(h.point),
+            dir: inv.transform_vector3(h.dir).normalize_or(Vec3::NEG_Z),
+            diameter,
+            depth: h.depth,
+            auto: true,
+        });
+    }
+    if plan.holes.is_empty() {
+        return Err(CommandError::Invalid(format!(
+            "found no place for a drain hole on object {id}{}",
+            if plan.pools > 0 {
+                ": the walls are too thin or the hollow too small for a hole"
+            } else {
+                ""
+            }
+        )));
+    }
+    Ok(AutoHoles {
+        holes,
+        pools: plan.pools,
+        missed: plan.missed,
+        drains,
+        air: plan.holes.len() - drains,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct EditHoles {
     pub id: ObjectId,
     pub op: HoleOp,
     pub text: String,
+    /// The holes computed in the background (see [`auto_holes`]).
+    pub precomputed: Option<Arc<AutoHoles>>,
+}
+
+impl EditHoles {
+    pub fn new(id: ObjectId, op: HoleOp, text: String) -> Self {
+        Self {
+            id,
+            op,
+            text,
+            precomputed: None,
+        }
+    }
 }
 
 impl Command for EditHoles {
@@ -1012,7 +1144,6 @@ impl Command for EditHoles {
     }
 
     fn apply(&self, doc: &mut Document) -> Result<Box<dyn Command>, CommandError> {
-        let default_diameter = doc.settings.hollow.drain_hole_diameter_mm;
         let default_depth = doc.settings.hollow.drain_hole_depth_mm;
         let wall = doc.settings.hollow.wall_thickness_mm;
         let o = doc
@@ -1021,42 +1152,12 @@ impl Command for EditHoles {
         let mut holes = o.prep.holes.clone();
         let mut cavity = None;
         match &self.op {
-            HoleOp::Auto { count, diameter } => {
-                let hollow = o.prep.cavity.as_ref().ok_or_else(|| {
-                    CommandError::Invalid(format!(
-                        "object {} is not hollow: hollow it first (object.hollow id={})",
-                        self.id, self.id
-                    ))
-                })?;
-                let diameter = diameter.unwrap_or(default_diameter);
-                let m = o.transform.matrix();
-                let bvh = object_bvh(o);
-                // Far enough apart that air comes in through one while resin leaves the other.
-                let gap = (diameter * 4.0).max(8.0);
-                let inv = m.inverse();
-                let before = holes.len();
-                for part in copal_supports::hollow::cavity_parts(hollow) {
-                    let inside: Vec<Vec3> = part
-                        .iter()
-                        .map(|v| m.transform_point3(hollow.positions[*v as usize]))
-                        .collect();
-                    for h in copal_supports::hollow::auto_drain_holes(
-                        &bvh, &inside, *count, diameter, gap,
-                    ) {
-                        holes.push(DrainHole {
-                            point: inv.transform_point3(h.point),
-                            dir: inv.transform_vector3(h.dir).normalize_or(Vec3::NEG_Z),
-                            diameter,
-                            depth: h.depth,
-                        });
-                    }
-                }
-                if holes.len() == before {
-                    return Err(CommandError::Invalid(format!(
-                        "found no place for a drain hole on object {}",
-                        self.id
-                    )));
-                }
+            HoleOp::Auto { max, diameter } => {
+                let done = match &self.precomputed {
+                    Some(a) => a.clone(),
+                    None => Arc::new(auto_holes(doc, self.id, *max, *diameter)?),
+                };
+                holes = done.holes.clone();
             }
             HoleOp::Add {
                 point,
@@ -1089,6 +1190,7 @@ impl Command for EditHoles {
                     dir: ld,
                     diameter: *diameter,
                     depth,
+                    auto: false,
                 });
             }
             HoleOp::Remove(i) => {
@@ -1249,58 +1351,58 @@ pub(crate) fn build_hollow(a: &Args) -> Result<Box<dyn Command>, CommandError> {
 
 pub(crate) fn build_unhollow(a: &Args) -> Result<Box<dyn Command>, CommandError> {
     a.only(&["id"])?;
-    Ok(Box::new(EditHoles {
-        id: ObjectId(a.get("id")?),
-        op: HoleOp::Unhollow,
-        text: line(a),
-    }))
+    Ok(Box::new(EditHoles::new(
+        ObjectId(a.get("id")?),
+        HoleOp::Unhollow,
+        line(a),
+    )))
 }
 
 pub(crate) fn build_holes_add(a: &Args) -> Result<Box<dyn Command>, CommandError> {
     a.only(&["id", "x", "y", "z", "diameter", "depth"])?;
-    Ok(Box::new(EditHoles {
-        id: ObjectId(a.get("id")?),
-        op: HoleOp::Add {
+    Ok(Box::new(EditHoles::new(
+        ObjectId(a.get("id")?),
+        HoleOp::Add {
             point: point_arg(a)?,
             diameter: a.opt("diameter")?.unwrap_or(3.0),
             depth: a.opt("depth")?,
         },
-        text: line(a),
-    }))
+        line(a),
+    )))
 }
 
 pub(crate) fn build_holes_auto(a: &Args) -> Result<Box<dyn Command>, CommandError> {
-    a.only(&["id", "count", "diameter"])?;
-    let count: usize = a.opt("count")?.unwrap_or(2);
+    a.only(&["id", "max", "diameter"])?;
+    let max: usize = a.opt("max")?.unwrap_or(0);
     let diameter: Option<f32> = a.opt("diameter")?;
-    if !(1..=12).contains(&count) || diameter.is_some_and(|d| !(0.5..=20.0).contains(&d)) {
+    if max > 16 || diameter.is_some_and(|d| !(0.5..=20.0).contains(&d)) {
         return Err(CommandError::Invalid(
-            "count must be 1 to 12 and diameter 0.5–20 mm".into(),
+            "max must be 0 to 16 (0 = as many as the hollow needs) and diameter 0.5–20 mm".into(),
         ));
     }
-    Ok(Box::new(EditHoles {
-        id: ObjectId(a.get("id")?),
-        op: HoleOp::Auto { count, diameter },
-        text: line(a),
-    }))
+    Ok(Box::new(EditHoles::new(
+        ObjectId(a.get("id")?),
+        HoleOp::Auto { max, diameter },
+        line(a),
+    )))
 }
 
 pub(crate) fn build_holes_remove(a: &Args) -> Result<Box<dyn Command>, CommandError> {
     a.only(&["id", "index"])?;
-    Ok(Box::new(EditHoles {
-        id: ObjectId(a.get("id")?),
-        op: HoleOp::Remove(a.get("index")?),
-        text: line(a),
-    }))
+    Ok(Box::new(EditHoles::new(
+        ObjectId(a.get("id")?),
+        HoleOp::Remove(a.get("index")?),
+        line(a),
+    )))
 }
 
 pub(crate) fn build_holes_clear(a: &Args) -> Result<Box<dyn Command>, CommandError> {
     a.only(&["id"])?;
-    Ok(Box::new(EditHoles {
-        id: ObjectId(a.get("id")?),
-        op: HoleOp::Clear,
-        text: line(a),
-    }))
+    Ok(Box::new(EditHoles::new(
+        ObjectId(a.get("id")?),
+        HoleOp::Clear,
+        line(a),
+    )))
 }
 
 /// Islands of an object that no support touches. Each needs a support or the print fails there.

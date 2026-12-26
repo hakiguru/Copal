@@ -142,12 +142,25 @@ tools/goocheck          independent .goo checker in Go: `go run ./tools/goocheck
 - UI changes: check them with `tools/ui-shot.sh` (add `--interact` to click and type).
 - `unsafe` is denied everywhere except the OpenGL renderer (`copal-ui-common/src/render.rs`).
 - Slicing crates are optimized in debug builds too (see `[profile.dev.package…]` in `Cargo.toml`).
-- The `.goo` image orientation is confirmed against Lychee with the F test model (0.2). The format
-  is called *stable* only after a real print.
+- The `.goo` image orientation is confirmed against Lychee with the F test model (0.2), and a file
+  sliced by Copal printed correctly on a real printer (reported 2026-12-25): the format is *stable*.
+  Any other format is called *stable* only after a real print.
 - Supports, hollowing, drain holes and orientation live in `copal-supports` (engine) and
   `copal-core/src/prepare.rs` (commands); the Prepare tools panel is `copal-ui-common/src/prep.rs`.
   Supports are stored relative to the object position; rotate / scale / mirror clear them, move
   keeps them.
+- A support is one swept tube (`copal-supports/src/geometry.rs`): a ball at the tip (`tip_shape`,
+  sphere by default), a cone up to the body, bends rounded with an arc, a body that tapers from
+  `diameter_mm` to `body_base_diameter_mm`, and a cone foot (`base_diameter_mm`, `base_height_mm`).
+  `tip_break_mm` pinches the tip so it snaps off there. `build_mesh` takes the support settings;
+  the tip depth is the apex of the ball. Never go back to separate frustums and balls at the joints.
+- Drain holes are placed by `copal_supports::hollow::place_drain_holes`: it finds the pools of
+  resin in the hollow (dips of its floor with no way down), gives every pool a hole at its lowest
+  point and big pools a second one for air, and only where the hole opens the hollow over its
+  whole width and stays inside the model. Holes placed by click stay (`DrainHole::auto`).
+- In the Prepare panel the checkbox in front of a step says whether "Prepare for printing" runs
+  it. A step shows a loading sign for at least half a second, then a tick or a cross at the right
+  of its name.
 - Automatic supports have three levels (`SupportSettings::level`: light, medium, heavy). The level
   decides which contact classes are generated and how close they stand (`Plan` in
   `copal-supports/src/generate.rs`): light = islands, start zone, overhangs and a wide grid on
@@ -183,10 +196,22 @@ tools/goocheck          independent .goo checker in Go: `go run ./tools/goocheck
   tar.gz users a desktop entry so the taskbar shows the logo.
 - Panels are laid out by one question: where would the user click first for this? See `docs/UI.md`.
 - Personal resins: any `.toml` in `<config>/presets/resins/`, reloaded while the apps run
-  (`copal-ui-common/src/resins.rs`). Lychee `.lyr` files are encrypted: don't try to read them.
+  (`copal-ui-common/src/resins.rs`). Lychee `.lyr` files are encrypted: don't try to read them; the
+  apps say so when one is dropped or imported.
+- A printer file holds the screen, the build height and the file format with its version, and
+  nothing else (no motion, no thumbnails). `format_version` is checked at export, and so are the
+  print settings: what no printer could print is refused there (`check_printable`).
+- `UserPresets::ensure_folder` rewrites the `README.txt` of the printer and resin folders when its
+  text has changed, so a folder never keeps an old copy.
 - Two themes, each dark or light: **Default** (neutral, simple orange outlines) and **Art** (amber
   crystal borders). Widgets never hard-code colors: take them from `Look::pal` (`palette.rs`)
   and draw outlines with `Look::outline`, which picks the right style. Default is what users see first.
+- Every text of the windows, menus, hints and dialogs goes through `t!("id")`
+  (`copal-ui-common/src/i18n.rs`) and lives in `crates/copal-ui-common/locales/<en|ru>/<module>.ftl`,
+  one file per source module; `Settings::language` switches them (auto, en, ru). The console, the
+  CLI and the names of commands, settings and files stay English, and so do the texts that come
+  from the engine (why a preset file was not read, system errors). A test fails when the two files
+  differ or when the code asks for an id that no file has.
 - `HANDOFF.md` in the repo root and `scratch/` are not tracked. They hold the notes of the last
   session (state, open questions, how to run and check things on that machine) and its test
   files. Read `HANDOFF.md` before starting; leave it for the next one.

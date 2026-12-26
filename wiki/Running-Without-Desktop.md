@@ -1,7 +1,3 @@
-> [!NOTE]
-> 🚧 This page describes a planned feature. It arrives in **Copal 0.3**. Details may change.
-
-
 Copal Lite can run on a system with **no desktop environment**, for example a minimal Linux install
 on an old laptop.
 
@@ -15,14 +11,13 @@ cage copal-lite
 
 Works with integrated graphics. Without a GPU it uses software rendering (Mesa llvmpipe).
 
-## Option 2: TUI
-No graphics at all? Use the text interface:
+## Option 2: the shell, no graphics at all
+No graphics at all? Use the interactive shell: the same commands as the console of the apps, with
+`help`, `undo`, `redo` and every document command.
 
 ```sh
-copal-cli tui my-project.copal
+copal-cli shell my-project.copal
 ```
-
-Terminals with sixel or kitty graphics show layer previews.
 
 ## Option 3: CLI only
 Everything is available as commands — see [[Command line|Command-Line]].

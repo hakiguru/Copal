@@ -31,11 +31,24 @@ pub enum ColorMode {
     Light,
 }
 
+/// Language of the interface. The console, the CLI and the names of commands stay English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// The language of the system: Russian for a Russian system, English otherwise.
+    #[default]
+    Auto,
+    En,
+    Ru,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeStyle,
     pub mode: ColorMode,
+    /// Language of the windows, menus and hints.
+    pub language: Language,
     /// Size of the interface, 1 = normal.
     pub ui_scale: f32,
     /// Size of the move / rotate / scale handles in the 3D view, 1 = normal.
@@ -116,6 +129,7 @@ impl Default for Settings {
         Self {
             theme: ThemeStyle::Default,
             mode: ColorMode::Dark,
+            language: Language::Auto,
             ui_scale: 1.0,
             gizmo_size: 1.0,
             panels: Panels::default(),
@@ -145,7 +159,7 @@ pub const GIZMO_SIZES: (f32, f32) = (0.4, 3.0);
 
 #[derive(Debug, Error)]
 pub enum SettingsError {
-    #[error("unknown setting `{0}` (known: theme, mode, gizmo, key.<action>)")]
+    #[error("unknown setting `{0}` (run `settings` to see them all)")]
     UnknownKey(String),
     #[error("`{key}` can be {allowed}, not `{value}`")]
     BadValue {
@@ -166,6 +180,7 @@ impl Settings {
     pub const KEYS: &[(&str, &str)] = &[
         ("theme", "default | art"),
         ("mode", "dark | light"),
+        ("language", "auto | en | ru, language of the interface"),
         ("scale", "0.7 – 2, size of the interface"),
         ("gizmo", "0.4 – 3, size of the move/rotate/scale handles"),
         ("grid", "on | off, the grid on the plate"),
@@ -233,6 +248,7 @@ impl Settings {
         Ok(match key {
             "theme" => self.theme.to_string(),
             "mode" => self.mode.to_string(),
+            "language" => self.language.to_string(),
             "scale" => format!("{}", self.ui_scale),
             "gizmo" => format!("{}", self.gizmo_size),
             "grid" => Self::word(self.show_grid),
@@ -284,6 +300,7 @@ impl Settings {
         match key {
             "theme" => self.theme = value.parse().map_err(|_| bad("default or art"))?,
             "mode" => self.mode = value.parse().map_err(|_| bad("dark or light"))?,
+            "language" => self.language = value.parse().map_err(|_| bad("auto, en or ru"))?,
             "scale" => self.ui_scale = number(value, 0.7, 2.0, "a number from 0.7 to 2")?,
             "gizmo" => {
                 self.gizmo_size = number(
@@ -452,6 +469,28 @@ impl FromStr for ColorMode {
     }
 }
 
+impl fmt::Display for Language {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Auto => "auto",
+            Self::En => "en",
+            Self::Ru => "ru",
+        })
+    }
+}
+
+impl FromStr for Language {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, ()> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "en" | "english" => Ok(Self::En),
+            "ru" | "russian" => Ok(Self::Ru),
+            _ => Err(()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,8 +507,13 @@ mod tests {
         let mut s = Settings::default();
         s.set("theme", "Art").unwrap();
         s.set("mode", "light").unwrap();
+        s.set("language", "ru").unwrap();
         assert_eq!(s.get("theme").unwrap(), "art");
         assert_eq!(s.get("mode").unwrap(), "light");
+        assert_eq!(s.get("language").unwrap(), "ru");
+        assert!(s.set("language", "de").is_err());
+        s.set("language", "auto").unwrap();
+        assert_eq!(s.language, Language::Auto);
         assert_eq!(
             s.effective_mode(),
             ColorMode::Light,

@@ -11,7 +11,7 @@
 use copal_mesh::Mesh;
 use copal_mesh::bvh::Bvh;
 use copal_slice::{Raster, Slicer};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 use crate::geometry::frustum;
@@ -487,6 +487,15 @@ pub fn cavity_parts(mesh: &Mesh) -> Vec<Vec<u32>> {
     parts
 }
 
+/// What an automatic drain hole is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoleKind {
+    /// At the lowest point of a pool of resin: the resin runs out here.
+    Drain,
+    /// Somewhere else in the same pool: air comes in while the resin runs out.
+    Air,
+}
+
 /// A drain hole placed automatically, in the space of the model given.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AutoHole {
@@ -494,82 +503,670 @@ pub struct AutoHole {
     pub point: Vec3,
     /// Into the model.
     pub dir: Vec3,
-    /// Deep enough to reach the hollow.
+    /// Deep enough to reach the hollow over its whole width.
     pub depth: f32,
+    pub kind: HoleKind,
 }
 
-/// Places `count` drain holes at the lowest points of a hollow, where they let air in while the
-/// model prints and resin out afterwards.
+/// What [`place_drain_holes`] found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HolePlan {
+    /// Drain holes of every hollow, drains first.
+    pub holes: Vec<AutoHole>,
+    /// Pools of resin that got no hole: no spot on the model was good enough.
+    pub missed: usize,
+    /// Pools of resin found (each one needs a hole of its own).
+    pub pools: usize,
+}
+
+/// A dip in the floor of a hollow shallower than this is noise of the inner wall, mm.
+const MIN_POOL_DEPTH: f32 = 0.4;
+/// A pool smaller than this holds so little resin that a hole is not worth it, mm³.
+const MIN_POOL_VOLUME: f32 = 30.0;
+/// Pools bigger than this get a second hole for air, mm³.
+const AIR_POOL_VOLUME: f32 = 100.0;
+/// A hole never goes further than this from the hollow to the outside, mm.
+const MAX_TUNNEL: f32 = 14.0;
+/// How many spots are tried for one hole.
+const SPOTS_TRIED: usize = 400;
+/// How many spots are tried when the first round found nothing.
+const SPOTS_TRIED_WIDE: usize = 1200;
+
+/// Places drain holes for a hollowed model, in one go.
 ///
-/// `outer` is the model, `cavity` the vertices of its hollow, both in world space. Holes keep at
-/// least `gap` mm from each other. A hole that would open onto the plate goes through the side
-/// instead.
-pub fn auto_drain_holes(
+/// `outer` is the model and `cavity` the wall of its hollow (inside out), both in the same space.
+/// The holes are chosen from the shape of the hollow:
+///
+/// - the floor of a hollow is not flat. Every place where resin would stay when the part is
+///   turned over is a *pool*: a dip with no way down. Each pool of any size gets a hole at its
+///   lowest point, and pools that hold a lot get a second hole a little higher, so air comes in
+///   while the resin runs out. A simple hollow gets two holes, a complicated one as many as it
+///   has pools.
+/// - a hole goes straight up through the bottom where it can (a vertical hole prints best), and
+///   out through the nearest side wall where it cannot. It is only placed where it opens the
+///   hollow over its whole width and stays inside the model, so it never cuts an edge or a thin
+///   wall, and holes keep their distance from each other.
+///
+/// `max_holes` limits the holes of one hollow (0: as many as the hollow needs, at most 8).
+/// `existing` are holes the model already has (placed by hand): the new holes keep their
+/// distance from them.
+pub fn place_drain_holes(
     outer: &Bvh,
-    cavity: &[Vec3],
-    count: usize,
+    cavity: &Bvh,
     diameter: f32,
-    gap: f32,
-) -> Vec<AutoHole> {
-    let mut order: Vec<usize> = (0..cavity.len()).collect();
+    max_holes: usize,
+    existing: &[AutoHole],
+) -> HolePlan {
+    let mut plan = HolePlan::default();
+    if cavity.is_empty() || diameter <= 0.0 {
+        return plan;
+    }
+    let limit = if max_holes == 0 { 8 } else { max_holes };
+    let graph = Graph::new(cavity.triangles());
+    let mut scratch = Scratch::new(graph.verts.len());
+    for part in graph.parts() {
+        let (main, closed) = graph.pools(&part, &mut scratch);
+        let mut pools = Vec::with_capacity(closed.len() + 1);
+        pools.push(main);
+        pools.extend(closed);
+        // Small hollows get smaller holes: a 3 mm hole in a 5 mm pocket would cut it to pieces.
+        let (lo, hi) = part_bounds(&graph, &part);
+        let extent = hi - lo;
+        let mut size = diameter;
+        let mut done = HolePlan::default();
+        for round in 0..3 {
+            done = plan_part(outer, cavity, &graph, &pools, extent, size, limit, existing);
+            if done.missed == 0 || round == 2 {
+                break;
+            }
+            size = (size * 0.65).max(1.0);
+            if size >= diameter {
+                break;
+            }
+        }
+        plan.holes.extend(done.holes);
+        plan.missed += done.missed;
+        plan.pools += done.pools;
+    }
+    plan
+}
+
+/// The holes of one hollow of the given size.
+#[allow(clippy::too_many_arguments)]
+fn plan_part(
+    outer: &Bvh,
+    cavity: &Bvh,
+    graph: &Graph,
+    pools: &[Pool],
+    extent: Vec3,
+    diameter: f32,
+    limit: usize,
+    existing: &[AutoHole],
+) -> HolePlan {
+    let mut plan = HolePlan::default();
+    let gap = (diameter * 4.0)
+        .max(8.0)
+        .min((0.3 * extent.x.min(extent.y)).max(1.5 * diameter));
+    let mut placed: Vec<AutoHole> = existing.to_vec();
+    let mut own = 0usize;
+    // The lowest pool first, then the others by size.
+    let mut order: Vec<usize> = (0..pools.len()).collect();
     order.sort_by(|a, b| {
-        let (p, q) = (cavity[*a], cavity[*b]);
+        let (pa, pb) = (&pools[*a], &pools[*b]);
+        pb.volume
+            .total_cmp(&pa.volume)
+            .then(pa.bottom.cmp(&pb.bottom))
+    });
+    let mut drained: Vec<(usize, AutoHole)> = Vec::new();
+    for &i in &order {
+        if own >= limit {
+            break;
+        }
+        plan.pools += 1;
+        let pool = &pools[i];
+        let low = pool_low(graph, pool);
+        let ideal = pair_ideal(graph, &low, gap);
+        match best_spot(
+            outer,
+            cavity,
+            graph,
+            &low,
+            diameter,
+            gap,
+            &placed,
+            HoleKind::Drain,
+            ideal.0,
+        ) {
+            Some(hole) => {
+                placed.push(hole);
+                own += 1;
+                drained.push((i, hole));
+            }
+            None => plan.missed += 1,
+        }
+    }
+    for (i, _) in drained {
+        if own >= limit {
+            break;
+        }
+        let pool = &pools[i];
+        // The lowest pool always gets its air hole; the others only when they hold a lot.
+        if !pool.depth.is_infinite() && pool.volume < AIR_POOL_VOLUME {
+            continue;
+        }
+        let low = pool_low(graph, pool);
+        if let Some(hole) = best_spot(
+            outer,
+            cavity,
+            graph,
+            &low,
+            diameter,
+            gap,
+            &placed,
+            HoleKind::Air,
+            pair_ideal(graph, &low, gap).1,
+        ) {
+            placed.push(hole);
+            own += 1;
+        }
+    }
+    plan.holes = placed.split_off(existing.len());
+    plan
+}
+
+/// The spots of a pool that lie within 9 mm of its lowest point, lowest first.
+fn pool_low(graph: &Graph, pool: &Pool) -> Vec<u32> {
+    let mut low: Vec<u32> = pool
+        .members
+        .iter()
+        .copied()
+        .filter(|v| graph.verts[*v as usize].z <= pool.z + 9.0)
+        .collect();
+    low.sort_by(|a, b| {
+        let (p, q) = (graph.verts[*a as usize], graph.verts[*b as usize]);
         p.z.total_cmp(&q.z)
             .then(p.x.total_cmp(&q.x))
             .then(p.y.total_cmp(&q.y))
     });
-    let mut out: Vec<AutoHole> = Vec::new();
-    let mut taken: Vec<Vec3> = Vec::new();
-    for i in order {
-        if out.len() >= count {
-            break;
-        }
-        let inside = cavity[i];
-        if taken
-            .iter()
-            .any(|t| t.truncate().distance(inside.truncate()) < gap)
-        {
-            continue;
-        }
-        let Some(hole) = hole_from(outer, inside, diameter) else {
-            continue;
-        };
-        taken.push(inside);
-        out.push(hole);
-    }
-    out
+    low
 }
 
-/// The way out of the hollow from `inside`: straight down (a vertical hole prints best), or
-/// sideways when the floor under it lies on the plate.
-fn hole_from(outer: &Bvh, inside: Vec3, diameter: f32) -> Option<AutoHole> {
-    if let Some(hit) = outer.raycast(inside, Vec3::NEG_Z, 0.0, 1.0e4)
-        && hit.point.z > 0.5
-    {
-        // Past the lowest point, until the hole is open over its whole width.
-        return Some(AutoHole {
-            point: hit.point,
-            dir: Vec3::Z,
-            depth: hit.t + (diameter * 1.5).max(2.0),
-        });
+/// Where the two holes of a pool would look best: one on each side of the middle of its low
+/// part, along its long direction. Returns the places for the drain and for the air hole.
+fn pair_ideal(graph: &Graph, low: &[u32], gap: f32) -> (Vec2, Vec2) {
+    let n = low.len().max(1) as f32;
+    let pts: Vec<Vec2> = low
+        .iter()
+        .map(|v| graph.verts[*v as usize].truncate())
+        .collect();
+    let mean = pts.iter().copied().sum::<Vec2>() / n;
+    let (mut sxx, mut syy, mut sxy) = (0.0f32, 0.0f32, 0.0f32);
+    for p in &pts {
+        let d = *p - mean;
+        sxx += d.x * d.x;
+        syy += d.y * d.y;
+        sxy += d.x * d.y;
     }
-    // On the plate: go out through the nearest side wall, a little above the floor.
-    let from = inside + Vec3::Z * (diameter / 2.0 + 0.5);
-    let mut best: Option<(f32, Vec3, Vec3)> = None;
-    for k in 0..24 {
-        let a = k as f32 / 24.0 * std::f32::consts::TAU;
-        let ray = Vec3::new(a.cos(), a.sin(), 0.0);
-        if let Some(hit) = outer.raycast(from, ray, 0.0, 1.0e4)
-            && best.is_none_or(|(t, _, _)| hit.t < t)
-        {
-            best = Some((hit.t, hit.point, -ray));
+    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let axis = Vec2::new(angle.cos(), angle.sin());
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in &pts {
+        let t = (*p - mean).dot(axis);
+        lo = lo.min(t);
+        hi = hi.max(t);
+    }
+    let long = hi - lo;
+    if long < 2.0 * gap {
+        return (mean, mean);
+    }
+    let a = (long / 4.0).clamp(gap, 2.5 * gap);
+    (mean - axis * a, mean + axis * a)
+}
+
+/// The best hole for the given spots: `None` when no spot is good enough.
+#[allow(clippy::too_many_arguments)]
+fn best_spot(
+    outer: &Bvh,
+    cavity: &Bvh,
+    graph: &Graph,
+    spots: &[u32],
+    diameter: f32,
+    gap: f32,
+    placed: &[AutoHole],
+    kind: HoleKind,
+    ideal: Vec2,
+) -> Option<AutoHole> {
+    if spots.is_empty() {
+        return None;
+    }
+    let z0 = graph.verts[spots[0] as usize].z;
+    // First the spots right at the bottom; only when none of them works, higher ones.
+    for (tried, band) in [(SPOTS_TRIED, 3.0), (SPOTS_TRIED_WIDE, 9.0)] {
+        let in_band: Vec<u32> = spots
+            .iter()
+            .copied()
+            .filter(|v| graph.verts[*v as usize].z <= z0 + band + 1e-4)
+            .collect();
+        // Every n-th spot, so a big floor is tried all over and not only in one corner.
+        let step = in_band.len().div_ceil(tried).max(1);
+        let mut best: Option<(f32, AutoHole)> = None;
+        for &v in in_band.iter().skip(step / 2).step_by(step) {
+            let c = graph.verts[v as usize];
+            let Some(hole) = hole_at(outer, cavity, c, diameter, kind, placed, gap) else {
+                continue;
+            };
+            let reach = c.truncate().distance(ideal);
+            let cost = match kind {
+                HoleKind::Drain => 1.2 * (c.z - z0) + 0.04 * reach,
+                HoleKind::Air => -0.4 * (c.z - z0).min(4.0) + 0.04 * reach,
+            } - hole_quality(outer, &hole, diameter, kind);
+            if best.is_none_or(|(b, _)| cost < b) {
+                best = Some((cost, hole));
+            }
+        }
+        if best.is_some() {
+            return best.map(|(_, h)| h);
         }
     }
-    best.map(|(t, point, dir)| AutoHole {
-        point,
-        dir,
-        depth: t + 1.0,
-    })
+    None
+}
+
+/// The hole that goes from the hollow at `c` to the outside, if there is a good one that keeps
+/// `gap` mm away from the holes already placed.
+fn hole_at(
+    outer: &Bvh,
+    cavity: &Bvh,
+    c: Vec3,
+    diameter: f32,
+    kind: HoleKind,
+    placed: &[AutoHole],
+    gap: f32,
+) -> Option<AutoHole> {
+    let try_hole = |point: Vec3, dir: Vec3, normal: Vec3| -> Option<AutoHole> {
+        // The mouth must be on the outside of the model, not on a face buried in another part.
+        if outer.winding(point + normal * 0.05) != 0 {
+            return None;
+        }
+        let depth = hole_depth(outer, cavity, point, dir, diameter)?;
+        let hole = AutoHole {
+            point,
+            dir,
+            depth,
+            kind,
+        };
+        placed
+            .iter()
+            .all(|h| h.point.distance(hole.point) >= gap)
+            .then_some(hole)
+    };
+    // The way out: straight down to the bottom (the hole then goes straight up, and a vertical
+    // hole prints best), or, where the bottom is too steep, along the normal of the surface
+    // below it.
+    if let Some(hit) = outer.raycast(c, Vec3::NEG_Z, 1e-3, MAX_TUNNEL) {
+        if -hit.normal.z >= 0.35 {
+            if let Some(hole) = try_hole(hit.point, Vec3::Z, hit.normal) {
+                return Some(hole);
+            }
+        } else if -hit.normal.z > 0.1
+            && let Some(hole) = try_hole(hit.point, -hit.normal, hit.normal)
+        {
+            return Some(hole);
+        }
+    }
+    // Otherwise out through the side, through the nearest wall that faces the hollow.
+    let mut sides: Vec<(f32, Vec3, Vec3, Vec3)> = Vec::new();
+    for k in 0..16 {
+        let a = k as f32 / 16.0 * std::f32::consts::TAU;
+        let out = Vec3::new(a.cos(), a.sin(), 0.0);
+        if let Some(hit) = outer.raycast(c, out, 1e-3, MAX_TUNNEL)
+            && hit.normal.dot(out) >= 0.5
+        {
+            sides.push((hit.t, hit.point, -out, hit.normal));
+        }
+    }
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, point, dir, normal) in sides.into_iter().take(4) {
+        if let Some(hole) = try_hole(point, dir, normal) {
+            return Some(hole);
+        }
+    }
+    None
+}
+
+/// How deep a hole from `point` along `dir` must go to open the hollow over its whole width.
+/// `None` when it does not get there, or when its tube would leave the model on the way.
+fn hole_depth(outer: &Bvh, cavity: &Bvh, point: Vec3, dir: Vec3, diameter: f32) -> Option<f32> {
+    let dir = dir.normalize_or(Vec3::Z);
+    let u = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = (u - dir * u.dot(dir)).normalize();
+    let v = dir.cross(u);
+    let ring = |r: f32| {
+        (0..8).map(move |k| {
+            let a = k as f32 / 8.0 * std::f32::consts::TAU;
+            (u * a.cos() + v * a.sin()) * r
+        })
+    };
+    let start = point + dir * 0.05;
+    let reach = MAX_TUNNEL + 1.0;
+    let centre = cavity.raycast(start, dir, 0.0, reach)?;
+    let mut deepest = centre.t;
+    for off in ring(diameter * 0.42) {
+        let hit = cavity.raycast(start + off, dir, 0.0, reach)?;
+        deepest = deepest.max(hit.t);
+    }
+    // Between the mouth and the hollow the tube has to stay inside the model: a hole that
+    // breaks out through an edge or a thin wall is no good.
+    let mut inside = 0;
+    for s in [0.45 * centre.t, 0.8 * centre.t] {
+        for off in ring(diameter / 2.0 + 0.15) {
+            if outer.winding(point + dir * s + off) >= 1 {
+                inside += 1;
+            }
+        }
+    }
+    (inside >= 14).then_some(deepest + 0.4)
+}
+
+/// How good a hole is: vertical, cut square into a flat surface, far from the edges of the model
+/// and through a thin wall.
+fn hole_quality(outer: &Bvh, hole: &AutoHole, diameter: f32, kind: HoleKind) -> f32 {
+    let dir = hole.dir;
+    let u = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = (u - dir * u.dot(dir)).normalize();
+    let v = dir.cross(u);
+    let flat = outer
+        .closest_point(hole.point, 1.0)
+        .map(|(q, n)| (-n.dot(dir)).max(0.0) * (1.0 - q.distance(hole.point)).max(0.0))
+        .unwrap_or(0.0);
+    // Room around the tube: how much of a wider ring around it is still inside the model.
+    let mut room = 0;
+    let mid = hole.point + dir * (hole.depth * 0.4);
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+        let p = mid + (u * a.cos() + v * a.sin()) * (diameter / 2.0 + 2.0);
+        if outer.winding(p) >= 1 {
+            room += 1;
+        }
+    }
+    let upright = match kind {
+        HoleKind::Drain => 3.0,
+        HoleKind::Air => 1.5,
+    };
+    upright * dir.z.max(0.0) + 2.0 * flat + 1.5 * room as f32 / 8.0 - 0.2 * hole.depth
+}
+
+fn part_bounds(graph: &Graph, part: &[u32]) -> (Vec3, Vec3) {
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for v in part {
+        let p = graph.verts[*v as usize];
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (lo, hi)
+}
+
+/// A pool of resin in a hollow: a dip of its floor with no way down.
+struct Pool {
+    /// The lowest vertex of the dip.
+    bottom: u32,
+    /// Its height.
+    z: f32,
+    /// Height of the rim where the resin flows over into a lower pool (`INFINITY` for the
+    /// lowest pool of the hollow).
+    depth: f32,
+    /// Resin that stays in it, mm³.
+    volume: f32,
+    /// Its vertices, lowest first.
+    members: Vec<u32>,
+}
+
+/// The inner wall of a hollow as a graph: welded vertices, their neighbours, and for every
+/// vertex the part of the volume below it that its triangles stand for.
+struct Graph {
+    verts: Vec<Vec3>,
+    adj: Vec<Vec<u32>>,
+    /// Sum over the triangles that end in a vertex of (normal.z × area): the area of the floor
+    /// or ceiling they belong to, seen from above.
+    area: Vec<f32>,
+    /// The same, times the height of the triangle.
+    area_z: Vec<f32>,
+    parent: Vec<u32>,
+}
+
+impl Graph {
+    fn new(tris: &[[Vec3; 3]]) -> Self {
+        let mut index: std::collections::HashMap<[i64; 3], u32> = Default::default();
+        let mut verts: Vec<Vec3> = Vec::new();
+        let mut adj: Vec<Vec<u32>> = Vec::new();
+        let mut area: Vec<f32> = Vec::new();
+        let mut area_z: Vec<f32> = Vec::new();
+        let mut parent: Vec<u32> = Vec::new();
+        let mut ids: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
+        for t in tris {
+            let mut id = [0u32; 3];
+            for k in 0..3 {
+                let p = t[k];
+                // Half a micrometre: vertices of one inner wall are either the same point or
+                // much further apart.
+                let key = [
+                    (p.x * 2000.0).round() as i64,
+                    (p.y * 2000.0).round() as i64,
+                    (p.z * 2000.0).round() as i64,
+                ];
+                let next = verts.len() as u32;
+                id[k] = *index.entry(key).or_insert_with(|| {
+                    verts.push(p);
+                    adj.push(Vec::new());
+                    area.push(0.0);
+                    area_z.push(0.0);
+                    parent.push(next);
+                    next
+                });
+            }
+            for k in 0..3 {
+                for j in 0..3 {
+                    if j != k && !adj[id[k] as usize].contains(&id[j]) {
+                        adj[id[k] as usize].push(id[j]);
+                    }
+                }
+            }
+            // The triangle belongs to the highest of its corners: it is whole below that height.
+            let top = (0..3)
+                .max_by(|a, b| t[*a].z.total_cmp(&t[*b].z))
+                .unwrap_or(0);
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let len = n.length();
+            if len > 1e-12 {
+                // The wall is stored inside out, so its normal looks into the hollow: up on the
+                // floor, down on the ceiling.
+                let a = n.z / len * (len / 2.0);
+                let z = (t[0].z + t[1].z + t[2].z) / 3.0;
+                area[id[top] as usize] += a;
+                area_z[id[top] as usize] += a * z;
+            }
+            ids.push(id);
+        }
+        for [a, b, c] in ids {
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                let (rx, ry) = (Self::find(&mut parent, x), Self::find(&mut parent, y));
+                if rx != ry {
+                    parent[ry as usize] = rx;
+                }
+            }
+        }
+        Graph {
+            verts,
+            adj,
+            area,
+            area_z,
+            parent,
+        }
+    }
+
+    fn find(parent: &mut [u32], mut x: u32) -> u32 {
+        while parent[x as usize] != x {
+            parent[x as usize] = parent[parent[x as usize] as usize];
+            x = parent[x as usize];
+        }
+        x
+    }
+
+    /// The separate hollows: the vertices of each, the biggest first.
+    fn parts(&self) -> Vec<Vec<u32>> {
+        let mut parent = self.parent.clone();
+        let mut groups: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        for v in 0..self.verts.len() as u32 {
+            groups
+                .entry(Self::find(&mut parent, v))
+                .or_default()
+                .push(v);
+        }
+        let mut parts: Vec<Vec<u32>> = groups.into_values().collect();
+        parts.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
+        parts
+    }
+
+    /// The pools of one hollow: the lowest one, and the dips that spill over into a lower pool.
+    fn pools(&self, part: &[u32], scratch: &mut Scratch) -> (Pool, Vec<Pool>) {
+        let mut order: Vec<u32> = part.to_vec();
+        order.sort_by(|a, b| {
+            let (p, q) = (self.verts[*a as usize], self.verts[*b as usize]);
+            p.z.total_cmp(&q.z)
+                .then(p.x.total_cmp(&q.x))
+                .then(p.y.total_cmp(&q.y))
+        });
+        for (i, v) in order.iter().enumerate() {
+            scratch.rank[*v as usize] = i as u32;
+            scratch.parent[*v as usize] = *v;
+            scratch.min_z[*v as usize] = self.verts[*v as usize].z;
+            scratch.min_v[*v as usize] = *v;
+            scratch.area[*v as usize] = 0.0;
+            scratch.area_z[*v as usize] = 0.0;
+            scratch.head[*v as usize] = *v;
+            scratch.tail[*v as usize] = *v;
+            scratch.next[*v as usize] = u32::MAX;
+        }
+        let mut closed: Vec<Pool> = Vec::new();
+        for &v in &order {
+            let z = self.verts[v as usize].z;
+            // The pools this vertex joins: those of its lower neighbours.
+            let mut sets: Vec<u32> = Vec::new();
+            for &u in &self.adj[v as usize] {
+                if scratch.rank[u as usize] < scratch.rank[v as usize] {
+                    let r = Scratch::find(&mut scratch.parent, u);
+                    if !sets.contains(&r) {
+                        sets.push(r);
+                    }
+                }
+            }
+            if sets.is_empty() {
+                scratch.area[v as usize] = self.area[v as usize];
+                scratch.area_z[v as usize] = self.area_z[v as usize];
+                continue;
+            }
+            sets.sort_by(|a, b| {
+                scratch.min_z[*a as usize]
+                    .total_cmp(&scratch.min_z[*b as usize])
+                    .then(a.cmp(b))
+            });
+            let lowest = sets[0];
+            for &s in &sets[1..] {
+                // The resin of this pool rises to the rim and flows over into a lower one: what
+                // is below the rim stays for good, unless it gets a hole of its own.
+                let depth = z - scratch.min_z[s as usize];
+                if depth >= MIN_POOL_DEPTH {
+                    let volume = (z * scratch.area[s as usize] - scratch.area_z[s as usize]) / 3.0;
+                    if volume >= MIN_POOL_VOLUME {
+                        closed.push(self.pool(scratch, s, depth, volume));
+                    }
+                }
+                scratch.parent[s as usize] = lowest;
+                scratch.area[lowest as usize] += scratch.area[s as usize];
+                scratch.area_z[lowest as usize] += scratch.area_z[s as usize];
+                let tail = scratch.tail[lowest as usize];
+                scratch.next[tail as usize] = scratch.head[s as usize];
+                scratch.tail[lowest as usize] = scratch.tail[s as usize];
+            }
+            scratch.parent[v as usize] = lowest;
+            scratch.area[lowest as usize] += self.area[v as usize];
+            scratch.area_z[lowest as usize] += self.area_z[v as usize];
+            let tail = scratch.tail[lowest as usize];
+            scratch.next[tail as usize] = v;
+            scratch.tail[lowest as usize] = v;
+        }
+        let top = self.verts[order[order.len() - 1] as usize].z;
+        let mut volume = 0.0;
+        for v in part {
+            volume += top * self.area[*v as usize] - self.area_z[*v as usize];
+        }
+        let mut main = self.pool(scratch, order[0], f32::INFINITY, volume / 3.0);
+        main.members = order;
+        (main, closed)
+    }
+
+    /// The pool of the set `root` as it is now.
+    fn pool(&self, scratch: &Scratch, root: u32, depth: f32, volume: f32) -> Pool {
+        let bottom = scratch.min_v[root as usize];
+        let mut members = Vec::new();
+        let mut v = scratch.head[root as usize];
+        while v != u32::MAX {
+            members.push(v);
+            v = scratch.next[v as usize];
+        }
+        members.sort_by(|a, b| {
+            let (p, q) = (self.verts[*a as usize], self.verts[*b as usize]);
+            p.z.total_cmp(&q.z)
+                .then(p.x.total_cmp(&q.x))
+                .then(p.y.total_cmp(&q.y))
+        });
+        Pool {
+            bottom,
+            z: self.verts[bottom as usize].z,
+            depth,
+            volume,
+            members,
+        }
+    }
+}
+
+/// Working memory for [`Graph::pools`], as large as the graph and reset for every hollow.
+struct Scratch {
+    /// Place of a vertex in the order of height.
+    rank: Vec<u32>,
+    parent: Vec<u32>,
+    /// The lowest vertex of a set and its height.
+    min_v: Vec<u32>,
+    min_z: Vec<f32>,
+    area: Vec<f32>,
+    area_z: Vec<f32>,
+    /// The vertices of a set as a linked list.
+    head: Vec<u32>,
+    tail: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Self {
+        Self {
+            rank: vec![0; n],
+            parent: (0..n as u32).collect(),
+            min_v: vec![0; n],
+            min_z: vec![0.0; n],
+            area: vec![0.0; n],
+            area_z: vec![0.0; n],
+            head: vec![0; n],
+            tail: vec![0; n],
+            next: vec![u32::MAX; n],
+        }
+    }
+
+    fn find(parent: &mut [u32], mut x: u32) -> u32 {
+        while parent[x as usize] != x {
+            parent[x as usize] = parent[parent[x as usize] as usize];
+            x = parent[x as usize];
+        }
+        x
+    }
 }
 
 #[cfg(test)]
@@ -671,36 +1268,183 @@ mod tests {
         assert!(x * y * z <= MAX_VOXELS);
     }
 
+    /// The model and its hollow as the hole planner sees them.
+    fn hollowed(m: &Mesh, wall: f32) -> (Bvh, Bvh) {
+        let cavity = hollow(&tris(m), wall, 0.5).unwrap();
+        (
+            Bvh::from_mesh(m, &glam::Mat4::IDENTITY),
+            Bvh::from_mesh(&cavity, &glam::Mat4::IDENTITY),
+        )
+    }
+
+    /// Every hole opens the hollow over its whole width, and its tube stays inside the model.
+    fn check_holes(outer: &Bvh, cavity: &Bvh, holes: &[AutoHole], diameter: f32) {
+        for h in holes {
+            let dir = h.dir.normalize();
+            let u = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+            let u = (u - dir * u.dot(dir)).normalize();
+            let v = dir.cross(u);
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                let off = (u * a.cos() + v * a.sin()) * diameter * 0.42;
+                let hit = cavity
+                    .raycast(h.point + dir * 0.05 + off, dir, 0.0, h.depth)
+                    .unwrap_or_else(|| panic!("{h:?} does not open the hollow"));
+                assert!(hit.t < h.depth, "{h:?}");
+                // Half way in, the tube is inside the model.
+                let side = h.point + dir * (hit.t * 0.5) + off * 1.2;
+                assert!(outer.winding(side) >= 1, "{h:?} breaks out at {side}");
+            }
+        }
+    }
+
     #[test]
-    fn automatic_drain_holes_sit_low_and_reach_the_hollow() {
-        // A cube lifted off the plate: holes go straight down through the floor.
-        let mut cube = Mesh::cuboid(Vec3::splat(20.0));
-        for p in &mut cube.positions {
-            p.z += 6.0;
+    fn two_holes_through_the_bottom_of_a_cube_wherever_it_stands() {
+        for lift in [6.0, 0.0] {
+            // A cube, lifted off the plate or standing on it: the holes go through the bottom.
+            let mut cube = Mesh::cuboid(Vec3::splat(20.0));
+            for p in &mut cube.positions {
+                p.z += lift;
+            }
+            let (outer, cavity) = hollowed(&cube, 2.0);
+            let plan = place_drain_holes(&outer, &cavity, 3.0, 0, &[]);
+            assert_eq!((plan.pools, plan.missed), (1, 0));
+            assert_eq!(plan.holes.len(), 2, "{plan:?}");
+            for h in &plan.holes {
+                assert!((h.point.z - lift).abs() < 1e-3, "{h:?}");
+                assert!(h.dir.z > 0.9, "{h:?}");
+                assert!(h.depth > 2.0 && h.depth < 4.0, "{h:?}");
+                // Away from the edges of the bottom, not in a corner.
+                assert!(h.point.x.abs() < 7.0 && h.point.y.abs() < 7.0, "{h:?}");
+            }
+            assert!(plan.holes[0].kind == HoleKind::Drain);
+            assert!(plan.holes[1].kind == HoleKind::Air);
+            assert!(
+                plan.holes[0]
+                    .point
+                    .truncate()
+                    .distance(plan.holes[1].point.truncate())
+                    >= 7.0
+            );
+            check_holes(&outer, &cavity, &plan.holes, 3.0);
+            // One hole only, when that is all that is asked for.
+            let one = place_drain_holes(&outer, &cavity, 3.0, 1, &[]);
+            assert_eq!(one.holes.len(), 1);
+            assert_eq!(one.holes[0], plan.holes[0]);
         }
-        let cavity = hollow(&tris(&cube), 2.0, 0.5).unwrap();
-        let outer = Bvh::from_mesh(&cube, &glam::Mat4::IDENTITY);
-        let holes = auto_drain_holes(&outer, &cavity.positions, 2, 3.0, 8.0);
-        assert_eq!(holes.len(), 2);
-        for h in &holes {
-            assert!((h.point.z - 6.0).abs() < 1e-3, "{h:?}");
+    }
+
+    #[test]
+    fn every_leg_of_a_comb_gets_its_own_hole() {
+        // A bar on top with three legs hanging down: resin stays in the bottom of each leg.
+        let mut m = Mesh::default();
+        let mut add = |lo: Vec3, hi: Vec3| {
+            let mut c = Mesh::cuboid(hi - lo);
+            for p in &mut c.positions {
+                *p += Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
+            }
+            m.append(&c);
+        };
+        add(Vec3::new(-16.0, -5.0, 20.0), Vec3::new(16.0, 5.0, 30.0));
+        for x in [-16.0, -4.0, 8.0] {
+            add(Vec3::new(x, -5.0, 0.0), Vec3::new(x + 8.0, 5.0, 21.0));
+        }
+        let (outer, cavity) = hollowed(&m, 1.5);
+        let plan = place_drain_holes(&outer, &cavity, 2.5, 0, &[]);
+        assert_eq!(plan.pools, 3, "{plan:?}");
+        assert_eq!(plan.missed, 0, "{plan:?}");
+        let drains: Vec<&AutoHole> = plan
+            .holes
+            .iter()
+            .filter(|h| h.kind == HoleKind::Drain)
+            .collect();
+        assert_eq!(drains.len(), 3, "{plan:?}");
+        // One through the bottom of each leg, at the lowest point of its hollow.
+        for (x, h) in drains.iter().enumerate() {
+            let leg = -16.0 + 12.0 * x as f32;
+            assert!(h.point.z < 0.3, "{h:?}");
+            assert!(h.point.x > leg + 2.0 && h.point.x < leg + 6.0, "{h:?}");
             assert!(h.dir.z > 0.9, "{h:?}");
-            assert!(h.depth > 4.0 && h.depth < 8.0, "{h:?}");
         }
-        assert!(
-            holes[0]
-                .point
-                .truncate()
-                .distance(holes[1].point.truncate())
-                >= 7.0
-        );
-        // The same cube on the plate: the floor is closed by the plate, so holes go sideways.
-        let cube = Mesh::cuboid(Vec3::splat(20.0));
-        let cavity = hollow(&tris(&cube), 2.0, 0.5).unwrap();
-        let outer = Bvh::from_mesh(&cube, &glam::Mat4::IDENTITY);
-        let holes = auto_drain_holes(&outer, &cavity.positions, 1, 3.0, 8.0);
-        assert_eq!(holes.len(), 1);
-        assert!(holes[0].dir.z.abs() < 1e-3, "{:?}", holes[0]);
-        assert!(holes[0].point.z > 1.0 && holes[0].point.z < 6.0);
+        // The big pools have a second hole for air.
+        assert!(plan.holes.len() >= 5, "{plan:?}");
+        check_holes(&outer, &cavity, &plan.holes, 2.5);
+    }
+
+    #[test]
+    fn a_bowl_gets_a_hole_at_its_lowest_point_and_one_higher_up() {
+        // A ball: the hollow is a bowl. Resin runs to the bottom of the bowl.
+        let mut ball = Mesh::default();
+        crate::geometry::sphere(&mut ball, Vec3::new(0.0, 0.0, 16.0), 12.0, 24, 32);
+        let (outer, cavity) = hollowed(&ball, 2.0);
+        let plan = place_drain_holes(&outer, &cavity, 3.0, 0, &[]);
+        assert_eq!((plan.pools, plan.missed), (1, 0), "{plan:?}");
+        assert_eq!(plan.holes.len(), 2, "{plan:?}");
+        let (drain, air) = (plan.holes[0], plan.holes[1]);
+        assert!(drain.kind == HoleKind::Drain && air.kind == HoleKind::Air);
+        // The drain sits under the lowest point of the hollow, the air hole higher up.
+        assert!(drain.point.truncate().length() < 1.5, "{drain:?}");
+        assert!(drain.point.z < 4.6, "{drain:?}");
+        assert!(air.point.z > drain.point.z + 1.0, "{drain:?} {air:?}");
+        assert!(drain.point.distance(air.point) >= 6.0, "{drain:?} {air:?}");
+        check_holes(&outer, &cavity, &plan.holes, 3.0);
+    }
+
+    #[test]
+    fn holes_stay_away_from_the_edges_of_a_sloped_bottom() {
+        // A wedge lying on its side: the bottom is a slope that ends in a sharp edge.
+        let mut m = Mesh::default();
+        let pts = [
+            Vec3::new(-15.0, -8.0, 0.0),
+            Vec3::new(15.0, -8.0, 12.0),
+            Vec3::new(15.0, 8.0, 12.0),
+            Vec3::new(-15.0, 8.0, 0.0),
+            Vec3::new(-15.0, -8.0, 20.0),
+            Vec3::new(15.0, -8.0, 20.0),
+            Vec3::new(15.0, 8.0, 20.0),
+            Vec3::new(-15.0, 8.0, 20.0),
+        ];
+        for p in pts {
+            m.positions.push(p);
+        }
+        for t in [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ] {
+            m.triangles.push(t);
+        }
+        assert!(m.volume() > 0.0);
+        let (outer, cavity) = hollowed(&m, 2.0);
+        let plan = place_drain_holes(&outer, &cavity, 3.0, 0, &[]);
+        assert_eq!(plan.missed, 0, "{plan:?}");
+        assert!(plan.holes.len() >= 2, "{plan:?}");
+        check_holes(&outer, &cavity, &plan.holes, 3.0);
+        // The lowest part of the hollow is right above the sharp edge: nothing is cut there.
+        for h in &plan.holes {
+            assert!(h.point.x > -15.0 + 2.0, "{h:?}");
+        }
+    }
+
+    #[test]
+    fn small_hollows_get_small_holes_and_solid_models_none() {
+        // A 7 mm pocket with 1.2 mm walls: a 3 mm hole would leave nothing of it.
+        let cube = Mesh::cuboid(Vec3::splat(7.0));
+        let (outer, cavity) = hollowed(&cube, 1.2);
+        let plan = place_drain_holes(&outer, &cavity, 3.0, 0, &[]);
+        assert!(!plan.holes.is_empty(), "{plan:?}");
+        check_holes(&outer, &cavity, &plan.holes, 3.0);
+        // No hollow, no holes.
+        let empty = place_drain_holes(&outer, &Bvh::default(), 3.0, 0, &[]);
+        assert_eq!(empty, HolePlan::default());
     }
 }

@@ -3,6 +3,7 @@ The **Layout** step is where you place models on the plate.
 ## Import
 **Import models…** (Ctrl+I), or drop STL, OBJ or 3MF files on the window. Several files at once
 work too (Ctrl+click in the file browser). New models land in a free spot on the plate.
+**Add test cube** puts a 20 mm cube there, handy for a first test print.
 
 ## Move models
 - **Drag a model with the mouse.** It follows the cursor over the plate and keeps its height, from
@@ -51,7 +52,7 @@ in the tools panel. Move, scale or arrange it: Export refuses a model that is ou
 ## Camera
 Left-drag on empty space orbits, right or middle drag pans (or Shift+drag), the wheel zooms to the
 cursor, double-click or `F` shows the whole plate. **Iso / Top / Front / Side / Fit** are over the
-3D view and on the keys `4` `5` `6` `7`.
+3D view: Iso, Top, Front and Side on the keys `4` `5` `6` `7`, Fit on `F` or a double-click.
 
 ## From the console
 `object.import path=model.stl`, `object.move id=1 x=10`, `object.rotate id=1 z=45`,

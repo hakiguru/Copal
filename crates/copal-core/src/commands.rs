@@ -57,8 +57,8 @@ static REGISTRY: &[CommandInfo] = &[
     },
     CommandInfo {
         name: "holes.auto",
-        summary: "Add drain holes at the lowest points of a hollow object: one lets air in, the other lets resin out.",
-        usage: "holes.auto id=<id> [count=<n>] [diameter=<mm>]",
+        summary: "Add drain holes to a hollow object from the shape of its hollow: every pool of resin gets a hole at its lowest point, big pools a second one for air. Holes placed by hand stay.",
+        usage: "holes.auto id=<id> [max=<n>] [diameter=<mm>]",
         build: crate::prepare::build_holes_auto,
     },
     CommandInfo {

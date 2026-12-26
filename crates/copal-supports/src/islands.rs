@@ -87,8 +87,30 @@ pub fn find_islands_in(
             labels.fill(0);
             let mut next_label = 0u32;
             let mut queue = Vec::new();
+            // Held by the layer below when anything printed within one pixel of it. A sharp
+            // corner or a sliver thinner than a pixel is sampled as loose pixels that the layer
+            // below does not quite reach; without this it would count as an island and get a
+            // support that holds nothing.
+            let held = |c: usize, r: usize| {
+                prev[r * wu + c]
+                    || (c > 0 && prev[r * wu + c - 1])
+                    || (c + 1 < wu && prev[r * wu + c + 1])
+                    || (r > 0 && prev[(r - 1) * wu + c])
+                    || (r + 1 < hu && prev[(r + 1) * wu + c])
+                    || (c > 0 && r > 0 && prev[(r - 1) * wu + c - 1])
+                    || (c + 1 < wu && r > 0 && prev[(r - 1) * wu + c + 1])
+                    || (c > 0 && r + 1 < hu && prev[(r + 1) * wu + c - 1])
+                    || (c + 1 < wu && r + 1 < hu && prev[(r + 1) * wu + c + 1])
+            };
             for seed in 0..cur.len() {
                 if !cur[seed] || labels[seed] != 0 {
+                    continue;
+                }
+                // Most of a layer stands on the layer below. Such a piece is only walked
+                // through when something of it is loose: then the whole piece has to be looked
+                // at, because it is an island only when nothing of it is held.
+                let (sc, sr) = (seed % wu, seed / wu);
+                if held(sc, sr) {
                     continue;
                 }
                 next_label += 1;
@@ -100,15 +122,7 @@ pub fn find_islands_in(
                 while let Some(p) = queue.pop() {
                     pixels.push(p);
                     let (c, r) = (p % wu, p / wu);
-                    // Held by the layer below when anything printed within one pixel of it.
-                    // A sharp corner or a sliver thinner than a pixel is sampled as loose
-                    // pixels that the layer below does not quite reach; without this it would
-                    // count as an island and get a support that holds nothing.
-                    for rr in r.saturating_sub(1)..=(r + 1).min(hu - 1) {
-                        for cc in c.saturating_sub(1)..=(c + 1).min(wu - 1) {
-                            supported |= prev[rr * wu + cc];
-                        }
-                    }
+                    supported |= held(c, r);
                     // Eight neighbours, so a thin line on the diagonal stays one piece.
                     for dr in -1i32..=1 {
                         for dc in -1i32..=1 {

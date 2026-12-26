@@ -5,6 +5,15 @@ and packages built by CI. Fix releases (`0.3.1`, …) follow the same steps.
 Tasks are rough; they turn into GitHub issues when the milestone starts.
 The full feature list with sources is in `docs/FEATURES.md`.
 
+## How the plan is ordered
+
+- One theme per version, and one sentence that says when it is done.
+- Nearest first: the model (0.5), reach (0.6, 0.8), print quality (0.7), then getting ready for 1.0 (0.9).
+- Every feature is a `Command` in `copal-core` first, then the CLI, then the window.
+- Copal ships no printers and no resins. They come from the user's own files and from the community
+  presets section on GitHub (0.6).
+- Nothing here names a printer or a resin.
+
 ---
 
 ## Research track (runs alongside everything)
@@ -66,8 +75,8 @@ Black-box study of LycheeSlicer and Chitubox, rules in `docs/RESEARCH.md`.
 - [x] `copal-shell`: one set of commands for the console and `copal-cli shell`
 - [x] CLI: import, export, history, presets, printers, resins, inspect
 - [x] **Confirm image orientation** of `.goo` files against Lychee with the F test model (0.2)
-- [ ] A test print on a real printer
-- [ ] Benchmarks in CI
+- [x] A test print on a real printer (reported 2026-12-25: a model sliced by Copal printed correctly)
+- [ ] Benchmarks in CI (0.9)
 
 **Done when:** a model sliced by Copal prints correctly on a real printer.
 
@@ -136,106 +145,205 @@ panel where the first button you look for is the right one.
 
 ---
 
-## Next — Orientation, calibration, more prepare tools
+## 0.4 — Polish of the full app ✅ released (0.4.0 – 0.4.3)
 
-- [ ] Lay flat on a picked face; mark a face that must stay free of supports
-- [ ] Islands in the layer preview
-- [ ] Blind drain holes shown in red in the 3D view
-- [ ] Exposure test generator + "pick the best chip" + save personal resin
-      (`docs/CALIBRATION.md`), in both apps and the CLI
-- [ ] Selection filters (tips, bases, braces), drag a support tip to move it
-- [ ] Proximity check, STL / OBJ export with supports, tree supports
-- [ ] More printers from manufacturers' public specs
-- [ ] `.ctb` writer + reader (unencrypted first)
-- [ ] English + Russian UI (`fluent`)
-- [ ] Guide: running Lite from a TTY with `cage`
-
-**Done when:** auto supports print the research model set on a real printer without failures,
-and match or beat the recorded Lychee results.
-
----
-
-## 0.4 — Polish of the full app
-
-- [ ] Nicer material (resin look), outlines, shadows on the plate
-- [ ] Undo/redo history panel, macro recording → `.copalscript`
-- [x] Editable hotkey map (F1, `key.<action>` in the app settings)
-- [x] Layer slider in the 3D view
 - [x] Orientation over all axes: steadiness and upright faces in the score, walls only for hollows
 - [x] No support stubs: buried faces of overlapping parts, narrow grooves, short model-to-model
+      supports only for islands
 - [x] Support base: raft, pads or grid
+- [x] Layer slider in the 3D view, closed with the real cross-section of the layer
+- [x] Print time, resin volume, weight and cost estimate
+- [x] Editable hotkey map (F1, `key.<action>` in the app settings)
 - [x] Taskbar name and icon for every package (AppImage writes its own desktop entry)
-- [ ] Autosave and local backups
-- [ ] Reload model when its file changes on disk
-- [ ] Picture view (nice render to share)
-- [ ] Full calibration wizard UI
+- [x] Three levels of automatic supports, Erase tool, "Linked" selection
+- [x] Support geometry: one swept tube, ball tip with a break point, round bends and feet
+- [x] Settings window with working settings; autosave of an unsaved project
+- [x] Nothing built in: printers and resins are files, names are never stored, export refuses what
+      no printer could print
+- [x] `.goo` printed on a real printer: the format is stable
+
+What was planned here and moved on:
+
+- Nicer material, outlines, shadows → 0.9
+- Undo/redo history panel, macro recording → 0.9
+- Local backups, reload a model when its file changes → 0.9
+- Full calibration wizard UI → 0.7
+- Picture view → later ideas
 
 ---
 
-## 0.5 — Preparation tools
+## Localization track
 
-- [ ] Mesh repair: holes, flipped normals, non-manifold edges, self-intersections
+The UI is English and Russian (`fluent`). Every text of the windows goes through one translation
+layer; the console, the CLI and the names of commands stay English.
+
+- [x] 0.4.4: one translation layer, English and Russian bundles, language choice in Settings
+      (Auto, English, Русский), a check that fails when the code asks for a message the files do
+      not have
+
+---
+
+## 0.5 — The model: scale, repair, operations
+
+Asked for after the first prints: scale a model the way a person thinks about size, fix a broken
+mesh without leaving Copal, and do the few operations a figure needs.
+
+**Scale**
+
+- [ ] Exact size in mm (width × depth × height), with a lock that keeps the proportions
+- [ ] Scale about the base of the model (it stays on the plate) or about its middle
+- [ ] Fit to plate, fit to height, unit fix (inch → mm, ×10)
+- [ ] Gizmo: one handle for all axes, one per axis, snapping in percent, type a number while dragging
+- [ ] `X` / `Y` / `Z` lock an axis after `G` / `R` / `S`, typed values apply (the Blender habit)
+- [ ] Uniform scaling keeps the supports and scales them with the model; any other change clears them
+- [ ] `object.scale` takes the same options: `size=`, `height=`, `fit=plate`, `about=base|center`
+
+**Mesh repair**
+
+- [ ] `mesh.check`: shells, open edges, non-manifold edges, flipped normals, duplicate and zero-area
+      triangles, self-intersections, volume; in the Problems panel and in `copal-cli inspect`
+- [ ] `mesh.repair`: weld vertices, drop bad triangles, make every shell consistent and outward,
+      close small holes; `remesh` as the last resort for scans
+- [ ] On import: say what is wrong and offer one click; never change a mesh silently
+
+**Operations**
+
+- [ ] Cut by a plane with caps (keep both parts or one), split into parts, split by shells, merge
+- [ ] Boolean union, difference, intersection (kernel chosen at the start of the milestone)
+- [ ] Primitives: sphere, cylinder, cone, torus
+- [ ] Measuring tool: two points, snaps to vertices, shows the distance and Δx / Δy / Δz
+- [ ] Export STL and OBJ with supports and base
 - [ ] Fill the plate with copies
-- [ ] Multi-plate projects
-- [ ] "Magic button" (one model) and "batch button" (many models): orient → support → arrange
-- [ ] Hollowing 2D, 3D and voxel; hollow blockers (manual + automatic); infill / lattice
-- [ ] Internal supports for hollow models
-- [x] Drain holes: place, size (0.2), auto suggest (0.3)
-- [ ] XY compensation: elephant foot, hole compensation
-- [ ] Measuring tool, physical size mode, layer thickness preview
-- [x] Print time, resin volume, weight and cost estimate (0.4: resin price, summary after slicing)
-- [ ] Problem report panel (islands, traps, thin walls, out of bounds)
+- [ ] Decimate, for scans with millions of triangles (stretch)
+
+**Done when:** a model with holes and flipped normals is repaired in one click and slices like a
+clean one; a figure is scaled to an exact height, cut in two and joined again with a boolean; and
+every step above runs from a script as well as from the window.
+
+Release number: the mistaken GitHub Release `v0.5.0` (published when 0.4.3 was pushed) has to be
+deleted before the tag; if it stays, this release is `0.5.1`.
 
 ---
 
-## 0.6 — Blender-style editing
+## 0.6 — Printers and presets: more printers can use Copal, and anyone can share theirs
 
-- [ ] Object mode / Edit mode (Tab)
-- [ ] Select vertices, edges, faces; box, lasso, linked, loop selection
-- [ ] G / R / S with X / Y / Z axis lock and typed values
-- [ ] Extrude, inset, delete, merge, fill, subdivide, smooth, decimate
-- [ ] Boolean mode: union, difference, intersection (Manifold)
-- [ ] Planar cut, split tool, assembly keys / pins
-- [ ] Ironing (smooth a chosen surface)
-- [ ] Primitives and text / logo emboss
-- [ ] Non-destructive modifiers: mirror, array, boolean, decimate, hollow
-- [ ] Simple sculpt brushes (inflate, smooth, flatten) — stretch goal
+Until now only `.goo` printers could use Copal, and a preset could only be handed over as a file.
+This version adds the second big printer family and opens the community section on GitHub.
 
----
+- [ ] `.ctb` writer and reader (unencrypted versions first): golden samples, every layer read back;
+      *experimental* in the UI until a real print is reported
+- [ ] `copal-cli presets check <file>`: schema, ranges, a `format_version` Copal can write, sources
+      present, a resin profile that names a printer of the same collection, nothing personal in the
+      file
+- [ ] Community presets on GitHub: a repository with `printers/` and `resins/`; upload through a form
+      (no git needed); the check runs by itself and a good file is published together with its print
+      report; rules and license for contributed files
+- [ ] Settings → Print and Settings → Resin link to the section (a link only, no network code)
+- [ ] A print report marks a printer preset as *printed* (the report form exists since 0.0)
 
-## 0.7 — More formats
-
-- [ ] Tier 2 file formats from `docs/FORMATS.md`, writers and readers
-- [ ] Encrypted `.ctb` versions
-- [ ] 30+ printer files from manufacturer specs
-- [ ] 50+ resin starting points from manufacturer exposure charts
-- [ ] Preset browser with search and filters
-- [ ] Community flow: printer test reports and resin calibration results → presets marked "verified"
+**Done when:** a `.ctb` file sliced by Copal prints on a Chitu-board printer, and someone who has
+never used git has uploaded a printer or resin preset that is now in the list.
 
 ---
 
-## 0.8 — Pro features
+## 0.7 — Resin: calibration, and a report before the print
 
-- [ ] GPU slicing (`wgpu` compute), checked pixel-by-pixel against CPU
-- [ ] Send to printer over Wi-Fi (SDCP first, NanoDLP next)
-- [ ] XY gauge, bottom exposure test, temperature notes in the calibration wizard
-- [ ] Per-layer settings, multi-exposure, variable layer height
-- [ ] Open, edit and convert existing sliced files
-- [ ] `copal-cli tui` with layer preview in the terminal (sixel / kitty graphics)
+Without a built-in library, the calibration wizard is how a user gets settings for a bottle
+(`docs/CALIBRATION.md`). The Problems panel says what will go wrong before the printer does.
+
+- [ ] Calibration wizard, part 1: exposure test plate (chips with different exposures), bottom
+      exposure test, pick the best chip, save as "my resin" with batch, temperature and date; the
+      same from the CLI; "share" writes the file for the community section
+- [ ] Problems panel, print part: islands without supports, resin traps in solid parts, thin walls,
+      closed hollows and blind holes, parts outside the build volume, a model floating above the
+      plate; click a problem to see it in the 3D view
+- [ ] Keep this face clean: mark faces that must not get supports; orientation takes them into
+      account; lay flat on a picked face
+- [ ] XY compensation (elephant foot, holes) and the XY gauge test
+- [ ] Support editing: filters (tips, bases, braces), drag a tip to move it, proximity check
+- [ ] Islands in the layer preview; blind drain holes in red
+
+**Done when:** a new bottle is calibrated from one test plate without typing numbers, and a model
+with a deliberate resin trap is caught by the Problems panel before export.
+
+---
+
+## 0.8 — More printers: the next formats and Wi-Fi
+
+- [ ] Open, documented formats first: `.sl1s`, NanoDLP `.zip`, generic image + G-code `.zip`
+- [ ] Photon Workshop family for Anycubic (`.pwmb`, `.pwma`, `.pm3`, …): writer, reader, golden
+      samples; *experimental* until printed
+- [ ] Send to printer over Wi-Fi (SDCP): find printers on the network, send the file, start, stop,
+      see progress; tried on a real printer
+- [ ] Community presets inside the app: an opt-in browser that downloads the list from GitHub and
+      puts the chosen file in the user's folder (no account, no tracking)
+- [ ] Convert existing sliced files from one printer format to another (readers exist for `.goo`)
+
+**Done when:** a file goes from Copal to a printer over Wi-Fi, and a file sliced by Copal prints on
+a printer that is not a `.goo` one.
+
+---
+
+## 0.9 — Ready for 1.0
+
+No new big features: make what exists fast, safe and finished.
+
+- [ ] Performance and memory pass: millions of triangles, 16K screens, Lite on an old laptop with
+      software rendering; benchmarks in CI
+- [ ] Reliability: local backups and restore, reload a model when its file changes, recovery after
+      a crash
+- [ ] Undo/redo history panel; record a macro → `.copalscript`
+- [ ] Look pass for the full app (material, outlines, shadows on the plate); Lite stays plain
+- [ ] Packaging: Flathub, AUR, winget / Scoop, Windows code signing, apt repository
+- [ ] Docs: user guide in English and Russian, Lite from a TTY with `cage`, troubleshooting
+- [ ] Bug bash with the printers and resins from the community list; keyboard-only pass
+- [ ] `.copal` project format frozen, with migrations
+
+**Done when:** a multi-million-triangle model slices on a 16K screen within the time and memory
+budget, every package installs on a clean machine, and the guide covers every feature in both
+languages.
 
 ---
 
 ## 1.0 — Stable
 
-- [ ] Bug bash, performance pass, memory pass
-- [ ] User guide (English + Russian)
-- [ ] Flathub, AUR, winget submissions
-- [ ] Project file format frozen with migrations
+- [ ] Whatever 0.9 did not finish
+- [ ] A last round of fixes from the people who printed with 0.9
+- [ ] Tag, release, announcement
+
+---
+
+## Proposed to remove
+
+Proposed on 2026-12-25, so that the versions above stay small enough to finish. The owner has not
+confirmed them yet; a line moves back on request.
+
+| Was planned | Why it goes | Where it went |
+|---|---|---|
+| Blender-style edit mode (vertices, edges, faces, extrude, inset, subdivide, sculpt) | A mesh editor inside a slicer is a second program. Figures are modelled in Blender or ZBrush and imported | Later ideas |
+| Built-in library (30+ printers, 50+ resins, preset browser) | Copal ships no presets. Numbers for a bottle nobody printed are guesses | Community presets on GitHub (0.6) |
+| GPU slicing (`wgpu` compute) | A second slicer to prove pixel by pixel; the CPU one is fast enough | Later ideas, only with a measured need |
+| Per-layer settings, multi-exposure, variable layer height | Niche; complicates the slicer and every file writer | Removed |
+| Multi-plate projects | Few printers have more than one plate; it changes the project format | Later ideas |
+| "Batch button" | "Prepare for printing" already works on a selection; scripts do the rest | Removed |
+| Hollowing 2D, infill, hollow blockers | 3D hollowing with drain holes covers figures; the rest is for functional parts | Later ideas |
+| Tree supports | Much tuning and many test prints; the lattice with shared trunks holds figures | Later ideas |
+| Picture view, physical size mode, layer thickness preview, text emboss, ironing | Nice to have; none of them makes a print better | Later ideas |
+| Editing sliced files | Reading is enough | Inspect and convert stay (0.8) |
+| Encrypted `.ctb` and other encrypted formats | No public spec, and none is reverse-engineered | Later ideas, only with a public spec |
 
 ---
 
 ## Later ideas
 
+- Tree supports
+- Blender-style edit mode, text emboss, ironing
+- Hollow blockers, infill / lattice
+- Picture view, physical size mode, layer thickness preview
+- Multi-plate projects
+- GPU slicing
+- Encrypted printer formats, only with a public spec
+- `copal-cli tui` with layer preview in the terminal
 - macOS builds
 - Plugin / scripting API (Lua or Rhai)
 - Multi-material and the LUMEN format

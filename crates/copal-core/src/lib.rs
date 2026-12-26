@@ -27,7 +27,7 @@ pub use library::{library, load_user_library, reload_user_library, set_library, 
 pub use ops::{Section, SetSettings};
 pub use project::ProjectError;
 pub use session::{RunError, Session};
-pub use settings::{ColorMode, Panels, Settings, ThemeStyle};
+pub use settings::{ColorMode, Language, Panels, Settings, ThemeStyle};
 
 /// Copal version, shared by every crate and app.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

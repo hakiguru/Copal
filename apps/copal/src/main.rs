@@ -11,6 +11,7 @@ use copal_core::Settings;
 use copal_ui_common::crystal::paint_sparkle;
 use copal_ui_common::files::Purpose;
 use copal_ui_common::look::{Edge, State};
+use copal_ui_common::t;
 use copal_ui_common::{Edition, Look, Workspace, widgets};
 use eframe::egui::{self, CentralPanel, Frame, Margin, Panel, Ui, ViewportCommand, vec2};
 
@@ -90,14 +91,14 @@ impl eframe::App for CopalApp {
                     let b = |ui: &mut Ui, t: &str| {
                         widgets::button(ui, look, widgets::ButtonKind::Normal, t)
                     };
-                    if b(ui, "Open")
-                        .on_hover_text("Open a project (Ctrl+O)")
+                    if b(ui, &t!("open"))
+                        .on_hover_text(t!("apps-open-a-project"))
                         .clicked()
                     {
                         ws.open_dialog(Purpose::OpenProject);
                     }
-                    if b(ui, "Save")
-                        .on_hover_text("Save the project (Ctrl+S, Ctrl+Shift+S: save as)")
+                    if b(ui, &t!("save"))
+                        .on_hover_text(t!("apps-save-the-project"))
                         .clicked()
                     {
                         if ws.session().path().is_some() {
@@ -106,22 +107,20 @@ impl eframe::App for CopalApp {
                             ws.open_dialog(Purpose::SaveProject);
                         }
                     }
-                    if b(ui, "History")
-                        .on_hover_text("Every exported file, with ratings and project snapshots")
+                    if b(ui, &t!("apps-history"))
+                        .on_hover_text(t!("apps-every-exported-file-with-ratings"))
                         .clicked()
                     {
                         ws.show_history = !ws.show_history;
                     }
-                    if b(ui, "Settings")
-                        .on_hover_text(
-                            "Everything you can set: look, 3D view, files, slicing (Ctrl+,)",
-                        )
+                    if b(ui, &t!("settings"))
+                        .on_hover_text(t!("apps-everything-you-can-set"))
                         .clicked()
                     {
                         ws.show_settings = !ws.show_settings;
                     }
-                    if b(ui, "Keys")
-                        .on_hover_text("Every keyboard shortcut (F1)")
+                    if b(ui, &t!("apps-keys"))
+                        .on_hover_text(t!("apps-every-keyboard-shortcut"))
                         .clicked()
                     {
                         ws.show_hotkeys = !ws.show_hotkeys;

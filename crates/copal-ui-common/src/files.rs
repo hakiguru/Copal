@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use egui::{Context, Key, RichText, ScrollArea, TextEdit};
 
 use crate::look::Look;
+use crate::t;
 use crate::widgets::{self, ButtonKind};
 
 /// What the chosen file is for.
@@ -20,13 +21,13 @@ pub enum Purpose {
 }
 
 impl Purpose {
-    fn title(self) -> &'static str {
+    fn title(self) -> String {
         match self {
-            Purpose::ImportModel => "Import models",
-            Purpose::OpenProject => "Open project",
-            Purpose::SaveProject => "Save project",
-            Purpose::Export => "Export printer file",
-            Purpose::ImportResin => "Import printer or resin template",
+            Purpose::ImportModel => t!("files-import-models"),
+            Purpose::OpenProject => t!("files-open-project"),
+            Purpose::SaveProject => t!("files-save-project"),
+            Purpose::Export => t!("files-export-printer-file"),
+            Purpose::ImportResin => t!("files-import-printer-or-resin-template"),
         }
     }
 
@@ -69,7 +70,7 @@ fn places() -> Vec<(String, PathBuf)> {
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
     if let Some(h) = home {
-        out.push(("Home".to_string(), h.clone()));
+        out.push((t!("files-home"), h.clone()));
         for (label, sub) in [
             ("Desktop", "Desktop"),
             ("Downloads", "Downloads"),
@@ -196,7 +197,7 @@ impl FileDialog {
             .default_size([620.0, 460.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if widgets::button(ui, look, ButtonKind::Normal, "Up").clicked()
+                    if widgets::button(ui, look, ButtonKind::Normal, t!("files-up")).clicked()
                         && let Some(parent) = self.dir.parent()
                     {
                         let parent = parent.to_path_buf();
@@ -210,7 +211,7 @@ impl FileDialog {
                         if p.is_dir() {
                             self.go(p);
                         } else {
-                            self.error = Some("no such folder".into());
+                            self.error = Some(t!("files-no-such-folder"));
                         }
                     }
                 });
@@ -235,9 +236,9 @@ impl FileDialog {
                         }
                         if self.entries.is_empty() && self.error.is_none() {
                             ui.label(
-                                RichText::new(format!(
-                                    "No folders or .{} files here",
-                                    self.extensions.join(" / .")
+                                RichText::new(t!(
+                                    "files-no-folders-or-files-here",
+                                    "ext" => self.extensions.join(" / .")
                                 ))
                                 .color(look.pal.text_faint),
                             );
@@ -299,17 +300,17 @@ impl FileDialog {
                 ui.separator();
                 if self.purpose.saving() {
                     ui.horizontal(|ui| {
-                        ui.label("File name");
+                        ui.label(t!("files-file-name"));
                         ui.add(TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
                     });
                 }
                 ui.horizontal(|ui| {
                     let label = match self.purpose {
-                        Purpose::ImportModel => "Import",
-                        Purpose::OpenProject => "Open",
-                        Purpose::SaveProject => "Save",
-                        Purpose::Export => "Export",
-                        Purpose::ImportResin => "Import",
+                        Purpose::ImportModel => t!("import"),
+                        Purpose::OpenProject => t!("open"),
+                        Purpose::SaveProject => t!("save"),
+                        Purpose::Export => t!("export"),
+                        Purpose::ImportResin => t!("import"),
                     };
                     let ready = if self.purpose.saving() {
                         self.save_path().is_some()
@@ -325,16 +326,14 @@ impl FileDialog {
                             };
                         }
                     });
-                    if widgets::button(ui, look, ButtonKind::Normal, "Cancel").clicked() {
+                    if widgets::button(ui, look, ButtonKind::Normal, t!("cancel")).clicked() {
                         result = Some(Vec::new());
                     }
                     if self.purpose == Purpose::ImportModel {
                         ui.label(
-                            RichText::new(
-                                "Ctrl+click picks several. You can also drop files on the window.",
-                            )
-                            .small()
-                            .color(look.pal.text_faint),
+                            RichText::new(t!("files-ctrl-click-picks-several"))
+                                .small()
+                                .color(look.pal.text_faint),
                         );
                     }
                     if let Some(p) = self
@@ -342,9 +341,9 @@ impl FileDialog {
                         .filter(|p| self.purpose.saving() && p.exists())
                     {
                         ui.label(
-                            RichText::new(format!(
-                                "{} will be replaced",
-                                p.file_name().unwrap_or_default().to_string_lossy()
+                            RichText::new(t!(
+                                "files-will-be-replaced",
+                                "name" => p.file_name().unwrap_or_default().to_string_lossy()
                             ))
                             .small()
                             .color(look.pal.accent_text),

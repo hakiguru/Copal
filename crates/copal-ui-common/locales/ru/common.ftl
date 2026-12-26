@@ -1,0 +1,59 @@
+# Слова, общие для всех модулей. Модуль берёт эти id, когда текст — ровно такое же слово с тем же
+# смыслом; всё остальное получает свой id в файле модуля.
+
+ok = ОК
+cancel = Отмена
+close = Закрыть
+apply = Применить
+yes = Да
+no = Нет
+add = Добавить
+remove = Удалить
+delete = Удалить
+edit = Изменить
+open = Открыть
+save = Сохранить
+copy = Копировать
+paste = Вставить
+undo = Отменить
+redo = Повторить
+reset = Сбросить
+default = По умолчанию
+none = Нет
+all = Все
+auto = Авто
+on = Вкл
+off = Выкл
+show = Показать
+hide = Скрыть
+back = Назад
+next = Далее
+previous = Предыдущий
+search = Поиск
+name = Название
+file = Файл
+folder = Папка
+model = Модель
+object = Объект
+project = Проект
+printer = Принтер
+resin = Смола
+supports = Поддержки
+layer = Слой
+layers = Слои
+settings = Настройки
+tools = Инструменты
+console = Консоль
+export = Экспорт
+import = Импорт
+loading = Загрузка…
+error = Ошибка
+warning = Предупреждение
+done = Готово
+language = Язык
+language-auto = Авто
+language-en = English
+language-ru = Русский
+
+# Только для тестов crates/copal-ui-common/src/i18n.rs.
+test-layer-of = Слой { $n } из { $total }

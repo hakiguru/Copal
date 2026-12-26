@@ -1,17 +1,25 @@
 A full walkthrough from a model file to a print. Every step works since **Copal 0.3**.
 
 ## 1. Pick your printer and resin
-Choose them in the top bar. If your resin is not on the list, pick the closest one and run the
-[[Calibration wizard|Calibration-Wizard]] later.
+Copal ships no printers and no resins, so add your own first: **Settings → Print → My printer** and
+**Settings → Resin → My resin** (see [[Add a printer or resin|Adding-Printers-and-Resins]]). With
+nothing to choose from, the list in the top bar offers **Add a new printer…** / **Add a new
+resin…** and shows you where to do it; then choose your printer and resin there. The
+[[Calibration wizard|Calibration-Wizard]], which finds the settings for your bottle, is planned for
+0.7.
 
 ## 2. Import a model
 Drop an STL, OBJ or 3MF file on the window, or press **Import models…** (Ctrl+I).
 Drag it to where you want it on the plate. See [[Layout]].
 
 ## 3. Prepare it
-Open the **Prepare** step (`2`) and press **Prepare for printing** (`Ctrl+P`). Copal turns the
-model the best way up, adds supports with braces and a raft, and checks that nothing is left in
-mid-air. For a big, bulky model tick **Hollow** first: it is hollowed and gets drain holes too.
+Open the **Prepare** step (`2`) and press **Prepare for printing** (`Ctrl+P`). Copal runs the steps
+that are checked in front of their titles, in this order: it turns the model the best way up,
+hollows it when **2 · Hollow** is checked, adds drain holes to a hollow model, and adds supports
+with braces and a base (feet tied into a net by default), then checks that nothing is left in
+mid-air. Each step shows a small loading sign while it works and a green tick or a red cross when
+it is done. For a big, bulky model tick the checkbox in front of **2 · Hollow** first: it is
+hollowed and gets drain holes too.
 
 The console says what was done. A red line names what still needs you, for example an island
 that could not be reached: add a support there with the **Add** tool.
@@ -32,11 +40,11 @@ See [[Slice and export|Slice-and-Export]].
 ## A big model, step by step
 What to do for a bulky part, such as a box, a bust or a helmet:
 
-1. **Prepare → Hollow** ticked, wall 2.5–3 mm.
+1. Tick the checkbox in front of **2 · Hollow**, wall 2.5–3 mm.
 2. In the Supports tab raise **Tip diameter** and **Diameter**: thick, close supports. Save
    them as a preset if you print more big parts.
-3. **Prepare for printing**. The part ends up tilted, standing on its narrow side, with two drain
-   holes near the plate.
-4. Read the console. "every island is supported" and "2 holes open the hollow" are what you want.
+3. **Prepare for printing**. The part ends up tilted, standing on its narrow side, with drain
+   holes at the lowest points of its hollow.
+4. Read the console. "every island is supported" and "holes open the hollow" are what you want.
 5. In **Export → Layers** look at a layer near the bottom: the holes must be open.
 6. After printing, wash the inside through the holes and let it dry before curing.

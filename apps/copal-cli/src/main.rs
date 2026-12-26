@@ -315,8 +315,12 @@ fn run(cli: Cli) -> Result<(), String> {
                         .collect()
                 };
                 for o in session.doc.objects() {
-                    let (model, keep) =
-                        copal_formats::export::cut_faces(o, z - layer_mm * 0.5, 1400);
+                    let (model, keep) = copal_formats::export::cut_faces(
+                        o,
+                        &session.doc.settings.supports,
+                        z - layer_mm * 0.5,
+                        1400,
+                    );
                     model_faces.extend(flat(&model));
                     support_faces.extend(flat(&keep));
                 }

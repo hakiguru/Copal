@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use copal_core::prepare::{
-    AutoPrepare, AutoSupports, Hollow, HollowResult, Orient, OrientResult, PrepareOptions,
-    PreparedObject,
+    AutoHoles, AutoPrepare, AutoSupports, EditHoles, HoleOp, Hollow, HollowResult, Orient,
+    OrientResult, PrepareOptions, PreparedObject,
 };
 use copal_core::supports::{Goal, Island, Mode, SupportLevel, SupportSet};
 use copal_core::{Batch, Command, Document, ObjectId};
@@ -19,6 +19,7 @@ use glam::Vec3;
 use crate::camera::Ray;
 use crate::look::Look;
 use crate::panels::tab_button;
+use crate::t;
 use crate::widgets::{self, ButtonKind};
 use crate::workspace::{LineKind, Workspace};
 
@@ -46,27 +47,62 @@ pub(crate) enum JobResult {
     Prepare(Vec<(ObjectId, PrepareOptions, Result<PreparedObject, String>)>),
     Supports(Vec<SupportJob>),
     Hollow(Vec<(ObjectId, f32, f32, Result<HollowResult, String>)>),
+    Holes(Vec<(ObjectId, Result<AutoHoles, String>)>),
     Islands(Vec<(ObjectId, Result<Vec<Island>, String>)>),
 }
+
+/// The steps of "Prepare for printing", in the order they run. The number is the place of the
+/// step in `PreparedObject::steps` and in the marks of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepStep {
+    Orient = 0,
+    Hollow = 1,
+    Holes = 2,
+    Supports = 3,
+}
+
+impl PrepStep {
+    pub const ALL: [PrepStep; 4] = [
+        PrepStep::Orient,
+        PrepStep::Hollow,
+        PrepStep::Holes,
+        PrepStep::Supports,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// How long a step shows its loading sign before the model changes, even when the work itself
+/// took less. A change that comes at once is hard to notice; half a second is easy to follow.
+const STEP_TIME: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Work running in the background.
 pub struct PrepJob {
     pub label: String,
+    /// The steps it works on (they show the loading sign).
+    pub steps: [bool; 4],
+    /// It is the island check that follows automatic supports: its result is how the supports
+    /// are marked.
+    pub after_supports: bool,
     pub started: std::time::Instant,
     pub(crate) handle: Option<JoinHandle<JobResult>>,
 }
 
 /// A support mesh ready to draw, cached per object.
 pub(crate) struct CachedSupports {
-    key: (usize, u32),
+    key: (usize, u32, u64),
     pub mesh: Arc<Mesh>,
     pub ranges: Vec<(u32, Range<usize>)>,
     /// Mesh of the selected supports only (for highlighting).
     pub selected: Option<(Vec<u32>, Arc<Mesh>)>,
 }
 
-#[derive(Default)]
 pub(crate) struct PrepState {
+    /// The diameter of the support body at its foot the last time the Supports tab was drawn,
+    /// so a change there makes the supports again.
+    pub(crate) foot_diameter_seen: Option<f32>,
     pub tool: PrepTool,
     pub mode: Mode,
     /// Selected supports: (object, support id).
@@ -79,53 +115,56 @@ pub(crate) struct PrepState {
     pub resize_tip: f32,
     /// What automatic orientation aims for.
     pub goal: Goal,
-    /// "Prepare for printing" leaves the orientation as it is.
-    pub keep_orientation: bool,
-    /// "Prepare for printing" adds no supports.
-    pub skip_supports: bool,
+    /// What "Prepare for printing" runs: orientation, drain holes, supports. (Hollowing follows
+    /// the project setting `hollow.enabled`.)
+    pub steps: [bool; 3],
+    /// How the last run of each step went and when it ended (see [`PrepStep`]).
+    pub status: [Option<(bool, std::time::Instant)>; 4],
     /// The drain hole check of the selected object, remembered until something changes:
-    /// (what it was made for, the line to show, all is well).
-    pub(crate) hole_status: Option<(HoleKey, String, bool)>,
+    /// (what it was made for, the check, the number of holes).
+    pub(crate) hole_status: Option<(HoleKey, copal_core::prepare::HoleCheck, usize)>,
 }
 
-/// The three levels of automatic supports, with what they are for.
-pub(crate) const LEVELS: [(&str, &str); 3] = [
-    (
-        "Light",
-        "Islands, the start of the print and obvious overhangs, plus a wide grid on \
-                 faces that look down steeply. The fewest marks.",
-    ),
-    (
-        "Medium",
-        "Also the places that may break: thin parts that lean out or look down, and \
-                 faces that lean out further.",
-    ),
-    (
-        "Heavy",
-        "Everywhere a layer might fail to print: every face that looks down, however \
-                 steep, and thin parts of any size.",
-    ),
-];
+impl Default for PrepState {
+    fn default() -> Self {
+        Self {
+            foot_diameter_seen: None,
+            tool: PrepTool::default(),
+            mode: Mode::default(),
+            selection: Vec::new(),
+            job: None,
+            islands: None,
+            cache: HashMap::new(),
+            resize_diameter: 0.0,
+            resize_tip: 0.0,
+            goal: Goal::default(),
+            steps: [true; 3],
+            status: [None; 4],
+            hole_status: None,
+        }
+    }
+}
 
-/// The kinds of base under the supports, with what they are for.
-pub(crate) const BASES: [(&str, &str); 3] = [
-    (
-        "Raft",
-        "One plate under all supports: holds best, uses the most resin",
-    ),
-    (
-        "Pads",
-        "Small feet on the plate, tied by a lattice of thin bars into one piece: holds well \
-         with little resin",
-    ),
-    (
-        "None",
-        "Supports stand on the plate with their cone feet only",
-    ),
-];
+/// The three levels of automatic supports: (label, hint) in the chosen language.
+pub(crate) fn levels() -> [(String, String); 3] {
+    [
+        (t!("prep-level-light"), t!("prep-level-light-hint")),
+        (t!("prep-level-medium"), t!("prep-level-medium-hint")),
+        (t!("prep-level-heavy"), t!("prep-level-heavy-hint")),
+    ]
+}
+
+/// The kinds of base under the supports: (label, hint) in the chosen language.
+pub(crate) fn bases() -> [(String, String); 3] {
+    [
+        (t!("prep-base-raft"), t!("prep-base-raft-hint")),
+        (t!("prep-base-pads"), t!("prep-base-pads-hint")),
+        (t!("prep-base-none"), t!("prep-base-none-hint")),
+    ]
+}
 
 impl Workspace {
-    /// Which of [`BASES`] the project uses.
+    /// Which of [`bases()`] the project uses.
     pub(crate) fn base_choice(&self) -> usize {
         let s = &self.doc().settings.supports;
         if !s.raft {
@@ -162,17 +201,56 @@ impl Workspace {
 /// What a drain hole check depends on: object, hollow, number and depth of the holes.
 type HoleKey = (ObjectId, usize, usize, u32);
 
+/// The line of [`copal_core::prepare::HoleCheck::summary`] in the language of the windows.
+fn hole_line(check: &copal_core::prepare::HoleCheck, holes: usize) -> String {
+    if check.cavities == 0 {
+        return if holes == 0 {
+            t!("prep-hole-solid")
+        } else {
+            t!("prep-hole-solid-with-holes", "holes" => holes)
+        };
+    }
+    let mut parts = Vec::new();
+    if check.closed > 0 {
+        parts.push(if check.cavities == 1 {
+            t!("prep-hole-closed-one")
+        } else {
+            t!(
+                "prep-hole-closed-many",
+                "closed" => check.closed,
+                "cavities" => check.cavities
+            )
+        });
+    }
+    if !check.blind.is_empty() {
+        parts.push(if check.blind.len() == 1 {
+            t!("prep-hole-blind-one", "holes" => check.blind.len())
+        } else {
+            t!("prep-hole-blind-many", "holes" => check.blind.len())
+        });
+    }
+    if check.single > 0 && check.closed == 0 {
+        parts.push(t!("prep-hole-second"));
+    }
+    if parts.is_empty() {
+        t!("prep-hole-open", "holes" => holes)
+    } else {
+        parts.join("; ")
+    }
+}
+
 /// Mesh of a support set placed at height `z` (and X = Y = 0); the view adds X and Y.
 pub(crate) fn support_mesh<'a>(
     state: &'a mut PrepState,
     id: ObjectId,
     set: &Arc<SupportSet>,
     z: f32,
+    s: &copal_core::presets::SupportSettings,
 ) -> &'a CachedSupports {
-    let key = (Arc::as_ptr(set) as usize, z.to_bits());
+    let key = (Arc::as_ptr(set) as usize, z.to_bits(), shape_key(s));
     let stale = state.cache.get(&id).is_none_or(|c| c.key != key);
     if stale {
-        let built = copal_core::supports::build_mesh(set, Vec3::new(0.0, 0.0, z));
+        let built = copal_core::supports::build_mesh(set, Vec3::new(0.0, 0.0, z), s);
         state.cache.insert(
             id,
             CachedSupports {
@@ -209,6 +287,22 @@ pub(crate) fn support_mesh<'a>(
         c.selected = Some((sel, Arc::new(m)));
     }
     state.cache.get(&id).expect("present")
+}
+
+/// A number for the settings that shape the support mesh, so a changed setting rebuilds it.
+fn shape_key(s: &copal_core::presets::SupportSettings) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (
+        s.tip_shape,
+        s.tip_diameter_mm.to_bits(),
+        s.tip_embed_mm.to_bits(),
+        s.tip_break_mm.to_bits(),
+        s.diameter_mm.to_bits(),
+        s.body_base_diameter_mm.to_bits(),
+    )
+        .hash(&mut h);
+    h.finish()
 }
 
 /// Distance from a ray to a segment, and the ray parameter at the closest point.
@@ -273,7 +367,13 @@ impl Workspace {
         self.prep.job.is_some()
     }
 
-    fn start_job(&mut self, label: &str, f: impl FnOnce() -> JobResult + Send + 'static) {
+    fn start_job(
+        &mut self,
+        label: &str,
+        steps: [bool; 4],
+        after_supports: bool,
+        f: impl FnOnce() -> JobResult + Send + 'static,
+    ) {
         if self.prep.job.is_some() {
             self.log(LineKind::Error, "wait for the running task to finish");
             return;
@@ -281,9 +381,16 @@ impl Workspace {
         self.log(LineKind::Info, format!("{label}…"));
         self.prep.job = Some(PrepJob {
             label: label.to_string(),
+            steps,
+            after_supports,
             started: std::time::Instant::now(),
             handle: Some(std::thread::spawn(f)),
         });
+    }
+
+    /// Marks a step as finished: a tick when it worked, a cross when it did not.
+    fn mark_step(&mut self, step: PrepStep, ok: bool) {
+        self.prep.status[step.index()] = Some((ok, std::time::Instant::now()));
     }
 
     /// Objects to work on: the selected one, or all.
@@ -302,17 +409,22 @@ impl Workspace {
         let doc = self.doc().clone();
         let mode = self.prep.mode;
         self.prep.islands = None;
-        self.start_job("Adding supports", move || {
-            JobResult::Supports(
-                ids.into_iter()
-                    .map(|id| {
-                        let r = copal_core::prepare::auto_supports(&doc, id, mode)
-                            .map_err(|e| e.to_string());
-                        (id, mode, r)
-                    })
-                    .collect(),
-            )
-        });
+        self.start_job(
+            "Adding supports",
+            [false, false, false, true],
+            false,
+            move || {
+                JobResult::Supports(
+                    ids.into_iter()
+                        .map(|id| {
+                            let r = copal_core::prepare::auto_supports(&doc, id, mode)
+                                .map_err(|e| e.to_string());
+                            (id, mode, r)
+                        })
+                        .collect(),
+                )
+            },
+        );
     }
 
     /// Turns the selected model (or all) the best way up for printing.
@@ -324,27 +436,38 @@ impl Workspace {
         let doc = self.doc().clone();
         let goal = self.prep.goal;
         self.prep.islands = None;
-        self.start_job("Looking for the best orientation", move || {
-            JobResult::Orient(
-                ids.into_iter()
-                    .map(|id| {
-                        let r = copal_core::prepare::orient_object(&doc, id, goal)
-                            .map_err(|e| e.to_string());
-                        (id, goal, r)
-                    })
-                    .collect(),
-            )
-        });
+        self.start_job(
+            "Looking for the best orientation",
+            [true, false, false, false],
+            false,
+            move || {
+                JobResult::Orient(
+                    ids.into_iter()
+                        .map(|id| {
+                            let r = copal_core::prepare::orient_object(&doc, id, goal)
+                                .map_err(|e| e.to_string());
+                            (id, goal, r)
+                        })
+                        .collect(),
+                )
+            },
+        );
     }
 
-    /// What "Prepare for printing" will do, from the switches under the button.
+    /// What "Prepare for printing" will do: the steps checked in the panel, in order.
     pub fn prepare_options(&self) -> PrepareOptions {
         PrepareOptions {
-            orient: (!self.prep.keep_orientation).then_some(self.prep.goal),
+            orient: self.prep.steps[0].then_some(self.prep.goal),
             hollow: self.doc().settings.hollow.enabled,
-            holes: true,
-            supports: (!self.prep.skip_supports).then_some(self.prep.mode),
+            holes: self.prep.steps[1],
+            supports: self.prep.steps[2].then_some(self.prep.mode),
         }
+    }
+
+    /// The checked steps of "Prepare for printing" as the panel marks them.
+    fn prepare_steps(&self) -> [bool; 4] {
+        let o = self.prepare_options();
+        [o.orient.is_some(), o.hollow, o.holes, o.supports.is_some()]
     }
 
     /// Orientation, hollow, drain holes and supports for the selected model (or all), in one go.
@@ -355,8 +478,9 @@ impl Workspace {
         }
         let doc = self.doc().clone();
         let opts = self.prepare_options();
+        let steps = self.prepare_steps();
         self.prep.islands = None;
-        self.start_job("Preparing for printing", move || {
+        self.start_job("Preparing for printing", steps, false, move || {
             JobResult::Prepare(
                 ids.into_iter()
                     .map(|id| {
@@ -376,7 +500,7 @@ impl Workspace {
         }
         let doc = self.doc().clone();
         let h = doc.settings.hollow;
-        self.start_job("Hollowing", move || {
+        self.start_job("Hollowing", [false, true, false, false], false, move || {
             JobResult::Hollow(
                 ids.into_iter()
                     .map(|id| {
@@ -394,22 +518,72 @@ impl Workspace {
         });
     }
 
+    /// Drain holes for the hollow of the selected model (or of every hollow one): every pool of
+    /// resin gets a hole at its lowest point, big pools a second one for air.
+    pub fn auto_holes(&mut self) {
+        let ids: Vec<ObjectId> = self
+            .prep_targets(self.selected.is_none())
+            .into_iter()
+            .filter(|id| {
+                self.doc()
+                    .object(*id)
+                    .is_some_and(|o| o.prep.cavity.is_some())
+            })
+            .collect();
+        if ids.is_empty() {
+            self.log(
+                LineKind::Error,
+                "drain holes need a hollow model: hollow it first",
+            );
+            self.mark_step(PrepStep::Holes, false);
+            return;
+        }
+        let doc = self.doc().clone();
+        self.start_job(
+            "Adding drain holes",
+            [false, false, true, false],
+            false,
+            move || {
+                JobResult::Holes(
+                    ids.into_iter()
+                        .map(|id| {
+                            let r = copal_core::prepare::auto_holes(&doc, id, 0, None)
+                                .map_err(|e| e.to_string());
+                            (id, r)
+                        })
+                        .collect(),
+                )
+            },
+        );
+    }
+
+    /// Looks for islands that would print in mid-air. `after_supports`: this is the check that
+    /// follows automatic supports, so its result is how the supports are marked.
     pub fn check_islands(&mut self) {
+        self.check_islands_after(false);
+    }
+
+    fn check_islands_after(&mut self, after_supports: bool) {
         let doc = self.doc().clone();
         let ids: Vec<ObjectId> = doc.objects().iter().map(|o| o.id).collect();
-        self.start_job("Looking for islands", move || {
-            JobResult::Islands(
-                ids.into_iter()
-                    .map(|id| {
-                        (
-                            id,
-                            copal_core::prepare::unsupported_islands(&doc, id)
-                                .map_err(|e| e.to_string()),
-                        )
-                    })
-                    .collect(),
-            )
-        });
+        self.start_job(
+            "Looking for islands",
+            [false, false, false, true],
+            after_supports,
+            move || {
+                JobResult::Islands(
+                    ids.into_iter()
+                        .map(|id| {
+                            (
+                                id,
+                                copal_core::prepare::unsupported_islands(&doc, id)
+                                    .map_err(|e| e.to_string()),
+                            )
+                        })
+                        .collect(),
+                )
+            },
+        );
     }
 
     /// Applies a finished background task. Call every frame.
@@ -421,20 +595,36 @@ impl Workspace {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
-        let secs = job.started.elapsed().as_secs_f32();
+        // The model changes only after the step has shown its loading sign for a moment.
+        let elapsed = job.started.elapsed();
+        if elapsed < STEP_TIME {
+            ctx.request_repaint_after(STEP_TIME - elapsed);
+            return;
+        }
+        let secs = elapsed.as_secs_f32();
         let label = job.label.clone();
+        let steps = job.steps;
+        let after_supports = job.after_supports;
         let result = job.handle.take().map(|h| h.join());
         self.prep.job = None;
         let Some(Ok(result)) = result else {
             self.log(LineKind::Error, format!("{label} stopped unexpectedly"));
+            for step in PrepStep::ALL {
+                if steps[step.index()] {
+                    self.mark_step(step, false);
+                }
+            }
             return;
         };
         let mut cmds: Vec<Box<dyn Command>> = Vec::new();
         let mut texts = Vec::new();
+        // How each step of the task went: `None` when it was not part of it.
+        let mut outcome: [Option<bool>; 4] = [None; 4];
         // Supports are checked for islands right after they are made.
         let mut check_after = false;
         match result {
             JobResult::Orient(list) => {
+                let mut ok = !list.is_empty();
                 for (id, goal, r) in list {
                     match r {
                         Ok(found) => {
@@ -459,9 +649,13 @@ impl Workspace {
                             texts.push(c.to_text().unwrap_or_default());
                             cmds.push(Box::new(c));
                         }
-                        Err(e) => self.log(LineKind::Error, format!("[{id}] {e}")),
+                        Err(e) => {
+                            ok = false;
+                            self.log(LineKind::Error, format!("[{id}] {e}"));
+                        }
                     }
                 }
+                outcome[PrepStep::Orient.index()] = Some(ok);
             }
             JobResult::Prepare(list) => {
                 for (id, opts, r) in list {
@@ -473,6 +667,12 @@ impl Workspace {
                             for w in &done.warnings {
                                 self.log(LineKind::Error, format!("[{id}] check: {w}"));
                             }
+                            for step in PrepStep::ALL {
+                                if let Some(ok) = done.steps[step.index()] {
+                                    outcome[step.index()] =
+                                        Some(outcome[step.index()].is_none_or(|o| o && ok));
+                                }
+                            }
                             let c = AutoPrepare {
                                 id,
                                 opts,
@@ -481,12 +681,20 @@ impl Workspace {
                             texts.push(c.to_text().unwrap_or_default());
                             cmds.push(Box::new(c));
                         }
-                        Err(e) => self.log(LineKind::Error, format!("[{id}] {e}")),
+                        Err(e) => {
+                            self.log(LineKind::Error, format!("[{id}] {e}"));
+                            for step in PrepStep::ALL {
+                                if steps[step.index()] {
+                                    outcome[step.index()] = Some(false);
+                                }
+                            }
+                        }
                     }
                 }
             }
             JobResult::Supports(list) => {
                 check_after = true;
+                let mut ok = !list.is_empty();
                 for (id, mode, r) in list {
                     match r {
                         Ok((set, pos)) => {
@@ -498,6 +706,13 @@ impl Workspace {
                                     set.braces.len()
                                 ),
                             );
+                            if set.is_empty() {
+                                ok = false;
+                                self.log(
+                                    LineKind::Error,
+                                    format!("[{id}] nothing to support was found"),
+                                );
+                            }
                             let c = AutoSupports {
                                 id,
                                 mode,
@@ -506,11 +721,16 @@ impl Workspace {
                             texts.push(c.to_text().unwrap_or_default());
                             cmds.push(Box::new(c));
                         }
-                        Err(e) => self.log(LineKind::Error, format!("[{id}] {e}")),
+                        Err(e) => {
+                            ok = false;
+                            self.log(LineKind::Error, format!("[{id}] {e}"));
+                        }
                     }
                 }
+                outcome[PrepStep::Supports.index()] = Some(ok);
             }
             JobResult::Hollow(list) => {
+                let mut ok = !list.is_empty();
                 for (id, thickness, voxel, r) in list {
                     match r {
                         Ok(done) => {
@@ -541,9 +761,57 @@ impl Workspace {
                             texts.push(c.to_text().unwrap_or_default());
                             cmds.push(Box::new(c));
                         }
-                        Err(e) => self.log(LineKind::Error, e),
+                        Err(e) => {
+                            ok = false;
+                            self.log(LineKind::Error, e);
+                        }
                     }
                 }
+                outcome[PrepStep::Hollow.index()] = Some(ok);
+            }
+            JobResult::Holes(list) => {
+                let mut ok = !list.is_empty();
+                for (id, r) in list {
+                    match r {
+                        Ok(done) => {
+                            self.log(
+                                LineKind::Info,
+                                format!(
+                                    "[{id}] {} drain holes: {} at the lowest points of the hollow, {} for air",
+                                    done.holes.len(),
+                                    done.drains,
+                                    done.air
+                                ),
+                            );
+                            if done.missed > 0 {
+                                ok = false;
+                                self.log(
+                                    LineKind::Error,
+                                    format!(
+                                        "[{id}] {} pools of resin got no hole: the model is too thin or too small there",
+                                        done.missed
+                                    ),
+                                );
+                            }
+                            let c = EditHoles {
+                                id,
+                                op: HoleOp::Auto {
+                                    max: 0,
+                                    diameter: None,
+                                },
+                                text: format!("holes.auto id={id}"),
+                                precomputed: Some(Arc::new(done)),
+                            };
+                            texts.push(c.to_text().unwrap_or_default());
+                            cmds.push(Box::new(c));
+                        }
+                        Err(e) => {
+                            ok = false;
+                            self.log(LineKind::Error, format!("[{id}] {e}"));
+                        }
+                    }
+                }
+                outcome[PrepStep::Holes.index()] = Some(ok);
             }
             JobResult::Islands(list) => {
                 let mut total = 0;
@@ -569,10 +837,23 @@ impl Workspace {
                     );
                 }
                 self.prep.islands = Some(found);
+                if after_supports {
+                    outcome[PrepStep::Supports.index()] = Some(total == 0);
+                }
+                for (i, ok) in outcome.iter().enumerate() {
+                    if let Some(ok) = ok {
+                        self.prep.status[i] = Some((*ok, std::time::Instant::now()));
+                    }
+                }
                 return;
             }
         }
         if cmds.is_empty() {
+            for (i, ok) in outcome.iter().enumerate() {
+                if let Some(ok) = ok {
+                    self.prep.status[i] = Some((*ok, std::time::Instant::now()));
+                }
+            }
             return;
         }
         let prompt = self.prompt_place();
@@ -589,11 +870,16 @@ impl Workspace {
         } else {
             Box::new(Batch::new(texts.join(" ; "), cmds))
         };
-        if let Err(e) = self.shell.session.execute(cmd) {
-            self.log(LineKind::Error, e.to_string());
-        } else {
-            self.log(LineKind::Info, format!("{label} took {secs:.1} s"));
-        }
+        let applied = match self.shell.session.execute(cmd) {
+            Ok(()) => {
+                self.log(LineKind::Info, format!("{label} took {secs:.1} s"));
+                true
+            }
+            Err(e) => {
+                self.log(LineKind::Error, e.to_string());
+                false
+            }
+        };
         self.prep.selection.retain(|(o, s)| {
             self.shell
                 .session
@@ -602,8 +888,24 @@ impl Workspace {
                 .and_then(|x| x.prep.supports.as_ref())
                 .is_some_and(|set| set.get(*s).is_some())
         });
+        // A step is only a success when its result is in the model and the check is happy.
+        if applied && outcome[PrepStep::Holes.index()].is_some() {
+            let ids: Vec<ObjectId> = self.doc().objects().iter().map(|o| o.id).collect();
+            let opened = ids.iter().all(|id| {
+                copal_core::prepare::hole_check(self.doc(), *id)
+                    .is_ok_and(|c| c.ok() || c.cavities == 0)
+            });
+            if !opened {
+                outcome[PrepStep::Holes.index()] = Some(false);
+            }
+        }
+        for (i, ok) in outcome.iter().enumerate() {
+            if let Some(ok) = ok {
+                self.prep.status[i] = Some((*ok && applied, std::time::Instant::now()));
+            }
+        }
         if check_after && self.settings.check_islands_after_supports {
-            self.check_islands();
+            self.check_islands_after(true);
         }
     }
 
@@ -621,32 +923,22 @@ impl Workspace {
         self.prep.selection.clear();
     }
 
-    /// Drain holes at the lowest points of the selected hollow model (or of every hollow one).
-    pub fn auto_holes(&mut self) {
-        let ids: Vec<ObjectId> = self
-            .prep_targets(self.selected.is_none())
-            .into_iter()
-            .filter(|id| {
-                self.doc()
-                    .object(*id)
-                    .is_some_and(|o| o.prep.cavity.is_some())
-            })
-            .collect();
-        if ids.is_empty() {
-            self.log(
-                LineKind::Error,
-                "drain holes need a hollow model: hollow it first",
-            );
-            return;
-        }
-        for id in ids {
-            self.run(&format!("holes.auto id={id}"));
-        }
-    }
-
     /// Sets the support level of the project. Models that already have supports get new ones.
     pub fn set_support_level(&mut self, level: SupportLevel) {
         self.run(&format!("supports.set level={}", level.name()));
+        self.regenerate_supports();
+    }
+
+    /// Sets how far support bodies stay from the model. Models that already have supports get
+    /// new ones, so the change shows at once.
+    pub fn set_support_distance(&mut self, mm: f32) {
+        self.run(&format!("supports.set safe_distance_mm={mm}"));
+        self.regenerate_supports();
+    }
+
+    /// Makes the automatic supports of the models that have supports again, with the settings
+    /// as they are now.
+    pub(crate) fn regenerate_supports(&mut self) {
         let ids: Vec<ObjectId> = self
             .prep_targets(self.selected.is_none())
             .into_iter()
@@ -656,12 +948,17 @@ impl Workspace {
                     .is_some_and(|o| o.prep.has_supports())
             })
             .collect();
-        if !ids.is_empty() && self.prep.job.is_none() {
-            let all = self.selected.is_none();
-            let doc = self.doc().clone();
-            let mode = self.prep.mode;
-            self.prep.islands = None;
-            self.start_job("Adding supports", move || {
+        if ids.is_empty() || self.prep.job.is_some() {
+            return;
+        }
+        let doc = self.doc().clone();
+        let mode = self.prep.mode;
+        self.prep.islands = None;
+        self.start_job(
+            "Adding supports",
+            [false, false, false, true],
+            false,
+            move || {
                 JobResult::Supports(
                     ids.into_iter()
                         .map(|id| {
@@ -671,9 +968,8 @@ impl Workspace {
                         })
                         .collect(),
                 )
-            });
-            let _ = all;
-        }
+            },
+        );
     }
 
     /// Adds to the selection every support tied to a selected one: by a brace, or by standing
@@ -728,8 +1024,9 @@ impl Workspace {
         }
     }
 
-    /// The drain hole check of an object as one line, and whether all is well. Remembered
-    /// until the hollow or the holes change.
+    /// The drain hole check of an object as one line in the language of the windows, and whether
+    /// all is well. The check is remembered until the hollow or the holes change; the line is
+    /// made again every time, so it follows the language.
     fn hole_status(&mut self, id: ObjectId) -> Option<(String, bool)> {
         let o = self.doc().object(id)?;
         let holes = o.prep.holes.len();
@@ -743,15 +1040,17 @@ impl Workspace {
             holes,
             depth.to_bits(),
         );
-        if let Some((k, text, ok)) = &self.prep.hole_status
-            && *k == key
+        if !self
+            .prep
+            .hole_status
+            .as_ref()
+            .is_some_and(|(k, _, _)| *k == key)
         {
-            return Some((text.clone(), *ok));
+            let check = copal_core::prepare::hole_check(self.doc(), id).ok()?;
+            self.prep.hole_status = Some((key, check, holes));
         }
-        let check = copal_core::prepare::hole_check(self.doc(), id).ok()?;
-        let (text, ok) = (check.summary(holes), check.ok());
-        self.prep.hole_status = Some((key, text.clone(), ok));
-        Some((text, ok))
+        let (_, check, holes) = self.prep.hole_status.as_ref()?;
+        Some((hole_line(check, *holes), check.ok()))
     }
 
     pub(crate) fn prepare_tools(&mut self, ui: &mut Ui, look: &Look, w: Option<f32>) {
@@ -761,9 +1060,9 @@ impl Workspace {
         let busy = self.job_running();
         let any = !self.doc().objects().is_empty();
         let target = if self.selected.is_some() {
-            "selected"
+            t!("prep-selected")
         } else {
-            "all"
+            t!("prep-all")
         };
         let scope = self.prep_targets(self.selected.is_none());
         let is_hollow = scope.iter().any(|id| {
@@ -782,85 +1081,57 @@ impl Workspace {
                 .is_some_and(|o| o.prep.supports.is_some())
         });
 
+        // The mark of a step: how its last run went and how long ago it ended.
+        let now = std::time::Instant::now();
+        let marks: [Option<(bool, f32)>; 4] = std::array::from_fn(|i| {
+            self.prep.status[i].map(|(ok, at)| (ok, now.duration_since(at).as_secs_f32()))
+        });
+        let working: [bool; 4] =
+            std::array::from_fn(|i| self.prep.job.as_ref().is_some_and(|j| j.steps[i]));
+        let steps = self.prepare_steps();
+
         // ---- Everything in one click. The steps below do the same one by one.
-        widgets::section(ui, look, "Ready in one click");
-        ui.add_enabled_ui(!busy && any, |ui| {
+        widgets::section(ui, look, &t!("prep-ready-in-one-click"));
+        ui.add_enabled_ui(!busy && any && steps.iter().any(|s| *s), |ui| {
             if widgets::button_sized(
                 ui,
                 look,
                 ButtonKind::Primary,
-                format!("Prepare for printing ({target})"),
+                t!("prep-prepare-for-printing", "target" => target),
                 w,
             )
-            .on_hover_text(format!(
-                "{}. Turns the model the best way up, hollows it if you want, adds drain \
-                 holes and supports, and checks the result. One undo step.",
-                self.key_text("prepare")
+            .on_hover_text(t!(
+                "prep-prepare-for-printing-hint",
+                "key" => self.key_text("prepare")
             ))
             .clicked()
             {
                 self.prepare_for_printing(false);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            let mut turn = !self.prep.keep_orientation;
-            if ui
-                .checkbox(&mut turn, "Turn")
-                .on_hover_text("Find the best orientation first (section 1)")
-                .changed()
-            {
-                self.prep.keep_orientation = !turn;
-            }
-            let mut hollow = self.doc().settings.hollow.enabled;
-            if ui
-                .checkbox(&mut hollow, "Hollow")
-                .on_hover_text(
-                    "Hollow the model and add drain holes (sections 2 and 3). Saves resin and \
-                     makes big parts pull less on the film.",
-                )
-                .changed()
-            {
-                self.run(&format!("hollow.set enabled={hollow}"));
-            }
-            let mut supports = !self.prep.skip_supports;
-            if ui
-                .checkbox(&mut supports, "Supports")
-                .on_hover_text("Add supports with the preset below (section 4)")
-                .changed()
-            {
-                self.prep.skip_supports = !supports;
-            }
-        });
-        if let Some(job) = &self.prep.job {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!(
-                    "{} {:.0} s",
-                    job.label,
-                    job.started.elapsed().as_secs_f32()
-                ));
-            });
-        }
+        faint(ui, &t!("prep-runs-the-steps-checked-below"));
 
         // ---- 1. Orientation.
-        widgets::section(ui, look, "1 · Orientation");
-        const GOALS: [(&str, &str); 4] = [
-            (
-                "Balanced",
-                "Small layers that grow slowly, few overhangs, not too tall. The safe choice.",
-            ),
-            (
-                "Strong",
-                "The smallest layers: the least pull on the film and the plate. For big, heavy parts.",
-            ),
-            (
-                "Clean",
-                "The least area that hangs over: fewer supports and fewer marks.",
-            ),
-            ("Low", "The lowest print: the shortest print time."),
+        let mut on = self.prep.steps[0];
+        if widgets::section_step(
+            ui,
+            look,
+            &t!("prep-step-orient"),
+            &mut on,
+            &t!("prep-step-orient-hint"),
+            working[PrepStep::Orient.index()],
+            marks[PrepStep::Orient.index()],
+        ) {
+            self.prep.steps[0] = on;
+        }
+        let goals = [
+            (t!("prep-goal-balanced"), t!("prep-goal-balanced-hint")),
+            (t!("prep-goal-strong"), t!("prep-goal-strong-hint")),
+            (t!("prep-goal-clean"), t!("prep-goal-clean-hint")),
+            (t!("prep-goal-low"), t!("prep-goal-low-hint")),
         ];
         let current = Goal::ALL.iter().position(|g| *g == self.prep.goal);
-        if let Some(i) = widgets::choice_row(ui, look, &GOALS, current) {
+        if let Some(i) = widgets::choice_row(ui, look, &goals, current) {
             self.prep.goal = Goal::ALL[i];
         }
         ui.add_enabled_ui(!busy && any, |ui| {
@@ -868,13 +1139,12 @@ impl Workspace {
                 ui,
                 look,
                 ButtonKind::Normal,
-                format!("Auto orient ({target})"),
+                t!("prep-auto-orient", "target" => target),
                 w,
             )
-            .on_hover_text(format!(
-                "{}. Turns the model so it prints safely. Supports are removed, because \
-                 they were made for the old orientation.",
-                self.key_text("orient")
+            .on_hover_text(t!(
+                "prep-auto-orient-hint",
+                "key" => self.key_text("orient")
             ))
             .clicked()
             {
@@ -883,10 +1153,21 @@ impl Workspace {
         });
 
         // ---- 2. Hollow: wall, then hollow / make solid.
-        widgets::section(ui, look, "2 · Hollow");
+        let mut on = self.doc().settings.hollow.enabled;
+        if widgets::section_step(
+            ui,
+            look,
+            &t!("prep-step-hollow"),
+            &mut on,
+            &t!("prep-step-hollow-hint"),
+            working[PrepStep::Hollow.index()],
+            marks[PrepStep::Hollow.index()],
+        ) {
+            self.run(&format!("hollow.set enabled={on}"));
+        }
         let h = self.doc().settings.hollow;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Wall").color(look.pal.text_weak));
+            ui.label(RichText::new(t!("prep-wall")).color(look.pal.text_weak));
             let mut t = h.wall_thickness_mm;
             let r = ui.add(
                 DragValue::new(&mut t)
@@ -902,15 +1183,10 @@ impl Workspace {
             ui,
             look,
             &[
+                (t!("prep-hollow"), t!("prep-hollow-hint"), !busy && any),
                 (
-                    "Hollow",
-                    "Ctrl+H. Keeps walls of this thickness and removes the inside. Small closed \
-                     pockets are filled again. Add drain holes so resin can flow out.",
-                    !busy && any,
-                ),
-                (
-                    "Make solid",
-                    "Ctrl+Shift+H. Fills the model again",
+                    t!("prep-make-solid"),
+                    t!("prep-make-solid-hint"),
                     !busy && is_hollow,
                 ),
             ],
@@ -931,22 +1207,28 @@ impl Workspace {
         }
 
         // ---- 3. Drain holes: automatic, by hand, remove.
-        widgets::section(ui, look, "3 · Drain holes");
+        let mut on = self.prep.steps[1];
+        if widgets::section_step(
+            ui,
+            look,
+            &t!("prep-step-holes"),
+            &mut on,
+            &t!("prep-step-holes-hint"),
+            working[PrepStep::Holes.index()],
+            marks[PrepStep::Holes.index()],
+        ) {
+            self.prep.steps[1] = on;
+        }
         match widgets::button_row(
             ui,
             look,
             &[
                 (
-                    "Auto holes",
-                    "Ctrl+J. Two holes at the lowest points of every hollow: one lets air in, \
-                     the other lets resin out.",
-                    is_hollow,
+                    t!("prep-auto-holes"),
+                    t!("prep-auto-holes-hint"),
+                    !busy && is_hollow,
                 ),
-                (
-                    "Remove",
-                    "Removes the drain holes of the selected model, or of all",
-                    has_holes,
-                ),
+                (t!("remove"), t!("prep-remove-holes-hint"), has_holes),
             ],
         ) {
             Some(0) => self.auto_holes(),
@@ -968,13 +1250,10 @@ impl Workspace {
                 ui,
                 look,
                 self.prep.tool == PrepTool::AddHole,
-                "Add by click",
+                &t!("prep-add-by-click"),
                 false,
             )
-            .on_hover_text(
-                "H. Click on the model to add a hole there, as deep as the wall. Put holes \
-                 near the plate, at the lowest points of the hollow.",
-            )
+            .on_hover_text(t!("prep-add-by-click-hint"))
             .clicked()
             {
                 self.prep.tool = if self.prep.tool == PrepTool::AddHole {
@@ -1016,33 +1295,48 @@ impl Workspace {
         }
 
         // ---- 4. Supports: level, base and mode, the big button, then the tools for single supports.
-        widgets::section(ui, look, "4 · Supports");
+        let mut on = self.prep.steps[2];
+        if widgets::section_step(
+            ui,
+            look,
+            &t!("prep-step-supports"),
+            &mut on,
+            &t!("prep-step-supports-hint"),
+            working[PrepStep::Supports.index()],
+            marks[PrepStep::Supports.index()],
+        ) {
+            self.prep.steps[2] = on;
+        }
         let level = SupportLevel::ALL
             .iter()
             .position(|l| *l == self.doc().settings.supports.level);
-        if let Some(i) = widgets::choice_row(ui, look, &LEVELS, level)
+        if let Some(i) = widgets::choice_row(ui, look, &levels(), level)
             && SupportLevel::ALL[i] != self.doc().settings.supports.level
         {
             self.set_support_level(SupportLevel::ALL[i]);
         }
         ui.label(
-            RichText::new("Base on the plate")
+            RichText::new(t!("prep-base-on-the-plate"))
                 .small()
                 .color(look.pal.text_weak),
         );
         let base = self.base_choice();
-        if let Some(i) = widgets::choice_row(ui, look, &BASES, Some(base))
+        if let Some(i) = widgets::choice_row(ui, look, &bases(), Some(base))
             && i != base
         {
             self.set_base(i);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Where").color(look.pal.text_weak));
-            if tab_button(ui, look, self.prep.mode == Mode::Auto, "Everywhere", false)
-                .on_hover_text(
-                    "Islands, lowest points, edges and overhangs: a full set of supports",
-                )
-                .clicked()
+            ui.label(RichText::new(t!("prep-where")).color(look.pal.text_weak));
+            if tab_button(
+                ui,
+                look,
+                self.prep.mode == Mode::Auto,
+                &t!("prep-everywhere"),
+                false,
+            )
+            .on_hover_text(t!("prep-everywhere-hint"))
+            .clicked()
             {
                 self.prep.mode = Mode::Auto;
             }
@@ -1050,28 +1344,50 @@ impl Workspace {
                 ui,
                 look,
                 self.prep.mode == Mode::Islands,
-                "Islands only",
+                &t!("prep-islands-only"),
                 false,
             )
-            .on_hover_text("Only the points that would print in mid-air: the least you need")
+            .on_hover_text(t!("prep-islands-only-hint"))
             .clicked()
             {
                 self.prep.mode = Mode::Islands;
             }
         });
+        // How far the supports stay from the model, and how deep their tips sit in it.
+        let sup = self.doc().settings.supports;
+        ui.label(
+            RichText::new(t!("prep-distance-from-model"))
+                .small()
+                .color(look.pal.text_weak),
+        )
+        .on_hover_text(t!("prep-distance-from-model-hint"));
+        let mut v = sup.safe_distance_mm;
+        let r = ui.add(egui::Slider::new(&mut v, 0.1..=3.0).suffix(" mm"));
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            self.set_support_distance(v);
+        }
+        ui.label(
+            RichText::new(t!("prep-tip-depth-in-the-model"))
+                .small()
+                .color(look.pal.text_weak),
+        )
+        .on_hover_text(t!("prep-tip-depth-in-the-model-hint"));
+        let mut v = sup.tip_embed_mm;
+        let r = ui.add(egui::Slider::new(&mut v, 0.0..=0.5).suffix(" mm"));
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            self.run(&format!("supports.set tip_embed_mm={v}"));
+        }
         ui.add_enabled_ui(!busy && any, |ui| {
             if widgets::button_sized(
                 ui,
                 look,
                 ButtonKind::Normal,
-                format!("Auto supports ({target})"),
+                t!("prep-auto-supports", "target" => target),
                 w,
             )
-            .on_hover_text(format!(
-                "{}. Lifts the model, supports islands, the lowest zone and the overhangs the \
-                 model does not hold itself, ties the supports together with braces and adds a \
-                 base. Supports you placed by hand stay.",
-                self.key_text("auto_supports")
+            .on_hover_text(t!(
+                "prep-auto-supports-hint",
+                "key" => self.key_text("auto_supports")
             ))
             .clicked()
             {
@@ -1083,7 +1399,7 @@ impl Workspace {
                     ui,
                     look,
                     ButtonKind::Normal,
-                    "Auto supports for all models",
+                    t!("prep-auto-supports-for-all-models"),
                     w,
                 )
                 .clicked()
@@ -1092,33 +1408,26 @@ impl Workspace {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Click").color(look.pal.text_weak));
+            ui.label(RichText::new(t!("prep-click")).color(look.pal.text_weak));
             for (tool, name, hint) in [
                 (
                     PrepTool::Look,
-                    "View",
-                    "V. Click models to select them, drag to turn the view",
+                    t!("prep-tool-view"),
+                    t!("prep-tool-view-hint"),
                 ),
                 (
                     PrepTool::Select,
-                    "Select",
-                    "B. Click supports to select them, Shift+click adds, Delete removes",
+                    t!("prep-tool-select"),
+                    t!("prep-tool-select-hint"),
                 ),
-                (
-                    PrepTool::AddSupport,
-                    "Add",
-                    "A. Click on the model to add a support there. It joins the supports \
-                     around it: a branch of the nearest one, or its own body tied to its \
-                     neighbours with braces and bars.",
-                ),
+                (PrepTool::AddSupport, t!("add"), t!("prep-tool-add-hint")),
                 (
                     PrepTool::Erase,
-                    "Erase",
-                    "E. Click a support to remove it. Everything that ties it to its \
-                     neighbours goes with it; what is left is tied together again.",
+                    t!("prep-tool-erase"),
+                    t!("prep-tool-erase-hint"),
                 ),
             ] {
-                if tab_button(ui, look, self.prep.tool == tool, name, false)
+                if tab_button(ui, look, self.prep.tool == tool, &name, false)
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -1129,15 +1438,18 @@ impl Workspace {
         if self.prep.tool == PrepTool::AddSupport {
             let mut s = self.doc().settings.supports;
             if ui
-                .checkbox(&mut s.auto_parent, "Join the nearest support")
-                .on_hover_text("A new support next to another leans over and becomes its branch")
+                .checkbox(&mut s.auto_parent, t!("prep-join-the-nearest-support"))
+                .on_hover_text(t!("prep-join-the-nearest-support-hint"))
                 .changed()
             {
                 self.run(&format!("supports.set auto_parent={}", s.auto_parent));
             }
             if ui
-                .checkbox(&mut s.manual_bracing, "Tie to neighbours with braces")
-                .on_hover_text("A new support with its own body gets braces to the ones around it")
+                .checkbox(
+                    &mut s.manual_bracing,
+                    t!("prep-tie-to-neighbours-with-braces"),
+                )
+                .on_hover_text(t!("prep-tie-to-neighbours-with-braces-hint"))
                 .changed()
             {
                 self.run(&format!("supports.set manual_bracing={}", s.manual_bracing));
@@ -1145,20 +1457,20 @@ impl Workspace {
         }
         let n = self.prep.selection.len();
         if n > 0 {
-            ui.label(format!("{n} supports selected"));
+            ui.label(t!("prep-supports-selected", "n" => n));
             if self.prep.resize_diameter <= 0.0 {
                 self.prep.resize_diameter = self.doc().settings.supports.diameter_mm;
                 self.prep.resize_tip = self.doc().settings.supports.tip_diameter_mm;
             }
             ui.horizontal(|ui| {
-                ui.label("Body");
+                ui.label(t!("prep-body"));
                 ui.add(
                     DragValue::new(&mut self.prep.resize_diameter)
                         .speed(0.02)
                         .range(0.3..=5.0)
                         .suffix(" mm"),
                 );
-                ui.label("Tip");
+                ui.label(t!("prep-tip"));
                 ui.add(
                     DragValue::new(&mut self.prep.resize_tip)
                         .speed(0.01)
@@ -1170,14 +1482,10 @@ impl Workspace {
                 ui,
                 look,
                 &[
-                    ("Apply size", "Give the selected supports this size", true),
-                    ("Delete", "Delete the selected supports (Delete)", true),
-                    (
-                        "Linked",
-                        "Also select everything tied to the selected supports",
-                        true,
-                    ),
-                    ("Deselect", "Esc", true),
+                    (t!("prep-apply-size"), t!("prep-apply-size-hint"), true),
+                    (t!("delete"), t!("prep-delete-selected-supports-hint"), true),
+                    (t!("prep-linked"), t!("prep-linked-hint"), true),
+                    (t!("prep-deselect"), t!("prep-deselect-hint"), true),
                 ],
             ) {
                 Some(0) => {
@@ -1204,18 +1512,14 @@ impl Workspace {
             look,
             &[
                 (
-                    "Check islands",
-                    "I. Finds parts that would print in mid-air without a support",
+                    t!("prep-check-islands"),
+                    t!("prep-check-islands-hint"),
                     !busy && any,
                 ),
+                (t!("prep-overhangs"), t!("prep-overhangs-hint"), any),
                 (
-                    "Overhangs",
-                    "How much hangs over, as numbers in the console",
-                    any,
-                ),
-                (
-                    "Remove",
-                    "Ctrl+Shift+U. Removes the supports of the selected model, or of all",
+                    t!("remove"),
+                    t!("prep-remove-supports-hint"),
                     !busy && supported,
                 ),
             ],
@@ -1234,10 +1538,10 @@ impl Workspace {
         if let Some(found) = &self.prep.islands {
             let total: usize = found.iter().map(|(_, v)| v.len()).sum();
             let (text, color) = if total == 0 {
-                ("All islands are supported".to_string(), look.pal.text_weak)
+                (t!("prep-all-islands-are-supported"), look.pal.text_weak)
             } else {
                 (
-                    format!("{total} islands without support (red dots): add supports there"),
+                    t!("prep-islands-without-support", "n" => total),
                     look.pal.error,
                 )
             };
@@ -1249,11 +1553,11 @@ impl Workspace {
             .iter()
             .filter_map(|o| {
                 o.prep.supports.as_ref().map(|s| {
-                    format!(
-                        "{}: {} supports, {} braces",
-                        o.name,
-                        s.supports.len(),
-                        s.braces.len()
+                    t!(
+                        "prep-support-counts",
+                        "name" => o.name.clone(),
+                        "supports" => s.supports.len(),
+                        "braces" => s.braces.len(),
                     )
                 })
             })
@@ -1262,7 +1566,7 @@ impl Workspace {
             faint(ui, &counts.join(" · "));
         }
 
-        widgets::section(ui, look, "Objects");
+        widgets::section(ui, look, &t!("prep-objects"));
         self.scene_list(ui, look);
     }
 }

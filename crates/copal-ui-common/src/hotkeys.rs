@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use copal_core::Settings;
 use egui::{Event, Key, Modifiers, RichText, ScrollArea};
 
+use crate::i18n::tr;
 use crate::look::Look;
+use crate::t;
 use crate::widgets;
 use crate::workspace::Workspace;
 
@@ -320,9 +322,17 @@ pub const ACTIONS: &[Action] = &[
     a("layer_preview", EXPORT, "Layer preview on or off", "L"),
 ];
 
+/// One group of [`FIXED`]: (id for the translation, English title, rows of (key, what)).
+pub type FixedGroup = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 /// Mouse and fixed keys: shown in the list, not changed.
-pub const FIXED: &[(&str, &[(&str, &str)])] = &[
+pub const FIXED: &[FixedGroup] = &[
     (
+        "mouse",
         "Mouse",
         &[
             ("Left drag", "Turn the view, or move a model over the plate"),
@@ -334,6 +344,7 @@ pub const FIXED: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "layer-preview-and-console",
         "Layer preview and console",
         &[
             (
@@ -348,6 +359,31 @@ pub const FIXED: &[(&str, &[(&str, &str)])] = &[
 
 pub fn action(id: &str) -> Option<&'static Action> {
     ACTIONS.iter().find(|a| a.id == id)
+}
+
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            if gap && !out.is_empty() {
+                out.push('-');
+            }
+            gap = false;
+            out.push(c.to_ascii_lowercase());
+        } else {
+            gap = true;
+        }
+    }
+    out
+}
+
+pub fn label(id: &str) -> String {
+    tr(&format!("hotkey-{id}"))
+}
+
+pub fn group_label(group: &str) -> String {
+    tr(&format!("hotkey-group-{}", slug(group)))
 }
 
 /// The keys of every action: defaults with the user's changes on top.
@@ -489,7 +525,7 @@ pub fn hotkey_lines(settings: &Settings) -> Vec<String> {
             a.id
         ));
     }
-    for (group, keys) in FIXED {
+    for (_, group, keys) in FIXED {
         out.push(format!("{group}:"));
         for (key, what) in *keys {
             out.push(format!("  {key:<28} {what}"));
@@ -513,22 +549,24 @@ impl Workspace {
         let mut open = true;
         let mut change: Option<(&'static str, Option<String>)> = None;
         let mut reset_all = false;
-        egui::Window::new("Keyboard shortcuts")
+        egui::Window::new(t!("hotkey-keyboard-shortcuts"))
             .open(&mut open)
             .collapsible(false)
             .default_size([600.0, 600.0])
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new(
-                        "Click a key to change it, then press the new keys. Esc cancels, \
-                         Backspace removes the key. Letter keys work when you are not typing.",
-                    )
-                    .small()
-                    .color(look.pal.text_faint),
+                    RichText::new(t!("hotkey-click-a-key-to-change-it"))
+                        .small()
+                        .color(look.pal.text_faint),
                 );
                 if !self.settings.keys.is_empty()
-                    && widgets::button(ui, look, widgets::ButtonKind::Normal, "Reset all keys")
-                        .clicked()
+                    && widgets::button(
+                        ui,
+                        look,
+                        widgets::ButtonKind::Normal,
+                        t!("hotkey-reset-all-keys"),
+                    )
+                    .clicked()
                 {
                     reset_all = true;
                 }
@@ -539,12 +577,12 @@ impl Workspace {
                         for a in ACTIONS {
                             if a.group != group {
                                 group = a.group;
-                                widgets::section(ui, look, group);
+                                widgets::section(ui, look, &group_label(group));
                             }
                             ui.horizontal(|ui| {
                                 let waiting = self.rebinding == Some(a.id);
                                 let text = if waiting {
-                                    "press keys…".to_string()
+                                    t!("hotkey-press-keys")
                                 } else {
                                     map.text(a.id)
                                 };
@@ -558,15 +596,17 @@ impl Workspace {
                                         },
                                     )),
                                 );
-                                if b.on_hover_text("Click, then press the new keys").clicked() {
+                                if b.on_hover_text(t!("hotkey-click-then-press-the-new-keys"))
+                                    .clicked()
+                                {
                                     self.rebinding = Some(a.id);
                                 }
-                                ui.label(RichText::new(a.label).color(look.pal.text));
+                                ui.label(RichText::new(label(a.id)).color(look.pal.text));
                                 let changed = self.settings.keys.contains_key(a.id);
                                 if changed
                                     && ui
-                                        .small_button("default")
-                                        .on_hover_text(format!("Back to {}", a.keys))
+                                        .small_button(t!("hotkey-default"))
+                                        .on_hover_text(t!("hotkey-back-to", "keys" => a.keys))
                                         .clicked()
                                 {
                                     change = Some((a.id, None));
@@ -575,28 +615,29 @@ impl Workspace {
                                 for k in map.keys(a.id) {
                                     let other = map.conflicts(a.id, *k);
                                     if let Some(o) = other.first().and_then(|o| action(o)) {
-                                        ui.label(
-                                            RichText::new(format!("also: {}", o.label))
-                                                .small()
-                                                .color(look.pal.error),
-                                        );
+                                        let also = t!("hotkey-also", "action" => label(o.id));
+                                        ui.label(RichText::new(also).small().color(look.pal.error));
                                     }
                                 }
                             });
                         }
-                        for (group, keys) in FIXED {
-                            widgets::section(ui, look, group);
+                        for (id, group, keys) in FIXED {
+                            let title = tr(&format!("hotkey-fixed-{id}"));
+                            widgets::section(ui, look, &title);
                             egui::Grid::new(("fixed-keys", *group))
                                 .num_columns(2)
                                 .spacing([18.0, 5.0])
                                 .show(ui, |ui| {
-                                    for (key, what) in *keys {
+                                    for (n, _) in keys.iter().enumerate() {
+                                        let n = n + 1;
+                                        let key = tr(&format!("hotkey-fixed-{id}-{n}"));
+                                        let what = tr(&format!("hotkey-fixed-{id}-{n}-what"));
                                         ui.label(
-                                            RichText::new(*key)
+                                            RichText::new(key)
                                                 .monospace()
                                                 .color(look.pal.text_weak),
                                         );
-                                        ui.label(RichText::new(*what).color(look.pal.text));
+                                        ui.label(RichText::new(what).color(look.pal.text));
                                         ui.end_row();
                                     }
                                 });
@@ -695,6 +736,31 @@ mod tests {
         }
         let lines = hotkey_lines(&Settings::default());
         assert!(lines.iter().any(|l| l.contains("Ctrl+U")));
+    }
+
+    #[test]
+    fn every_action_group_and_fixed_row_is_translated() {
+        for lang in [copal_core::Language::En, copal_core::Language::Ru] {
+            crate::i18n::set_language(lang);
+            for a in ACTIONS {
+                assert_ne!(label(a.id), format!("hotkey-{}", a.id), "{}", a.id);
+            }
+            for a in ACTIONS {
+                let id = format!("hotkey-group-{}", slug(a.group));
+                assert_ne!(tr(&id), id, "{}", a.group);
+            }
+            for (id, _, keys) in FIXED {
+                let title = format!("hotkey-fixed-{id}");
+                assert_ne!(tr(&title), title);
+                for n in 1..=keys.len() {
+                    for suffix in ["", "-what"] {
+                        let row = format!("hotkey-fixed-{id}-{n}{suffix}");
+                        assert_ne!(tr(&row), row);
+                    }
+                }
+            }
+        }
+        crate::i18n::set_language(copal_core::Language::Auto);
     }
 
     #[test]

@@ -230,6 +230,33 @@ impl Bvh {
         self.raycast(origin, dir, min_t, max_t).is_some()
     }
 
+    /// True if no triangle lies within `radius` of the segment `a`–`b`: the capsule around the
+    /// segment is free. Exact, so a thin wall between two sample rays is found too.
+    pub fn segment_clear(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
+        if self.tris.is_empty() {
+            return true;
+        }
+        let r2 = radius * radius;
+        let mut stack = vec![0usize];
+        while let Some(ni) = stack.pop() {
+            let n = self.nodes[ni];
+            if segment_box_dist2(a, b, n.min, n.max) > r2 {
+                continue;
+            }
+            if n.count > 0 {
+                for &[p, q, r] in &self.tris[n.start as usize..(n.start + n.count) as usize] {
+                    if segment_triangle_dist2(a, b, p, q, r) <= r2 {
+                        return false;
+                    }
+                }
+            } else {
+                stack.push(n.start as usize);
+                stack.push(n.start as usize + 1);
+            }
+        }
+        true
+    }
+
     /// Closest point on the mesh to `p` within `radius`, with the triangle's normal.
     pub fn closest_point(&self, p: Vec3, radius: f32) -> Option<(Vec3, Vec3)> {
         let mut best: Option<(f32, Vec3, Vec3)> = None;
@@ -275,6 +302,78 @@ fn slab(o: Vec3, inv: Vec3, min: Vec3, max: Vec3, max_t: f32) -> bool {
         .filter(|v| !v.is_nan())
         .fold(f32::INFINITY, |a, b| a.min(*b));
     hi >= lo.max(0.0) && lo <= max_t
+}
+
+/// Squared distance from the segment `a`–`b` to a box. The distance from a point to a box is a
+/// convex function of the place on the segment, so a ternary search finds its minimum.
+fn segment_box_dist2(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> f32 {
+    let at = |t: f32| {
+        let p = a + (b - a) * t;
+        (p.min(max) - p.max(min)).length_squared()
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..28 {
+        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if at(m1) <= at(m2) {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    at((lo + hi) / 2.0)
+}
+
+/// Squared distance between the segments `p1`–`q1` and `p2`–`q2` (Ericson, Real-Time Collision
+/// Detection).
+fn segment_segment_dist2(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
+    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let eps = 1e-12;
+    let (s, t) = if a <= eps && e <= eps {
+        (0.0, 0.0)
+    } else if a <= eps {
+        (0.0, (f / e).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(r);
+        if e <= eps {
+            ((-c / a).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = d1.dot(d2);
+            let denom = a * e - b * b;
+            let mut s = if denom > eps {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    (p1 + d1 * s - (p2 + d2 * t)).length_squared()
+}
+
+/// Squared distance between the segment `p`–`q` and the triangle `a`, `b`, `c`: zero when the
+/// segment goes through the triangle, otherwise the nearest pair lies on an end of the segment
+/// or on an edge of the triangle.
+fn segment_triangle_dist2(p: Vec3, q: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f32 {
+    if let Some(t) = ray_triangle(p, q - p, a, b, c)
+        && t > 0.0
+        && t < 1.0
+    {
+        return 0.0;
+    }
+    segment_segment_dist2(p, q, a, b)
+        .min(segment_segment_dist2(p, q, b, c))
+        .min(segment_segment_dist2(p, q, c, a))
+        .min((closest_on_triangle(p, a, b, c) - p).length_squared())
+        .min((closest_on_triangle(q, a, b, c) - q).length_squared())
 }
 
 /// Closest point on triangle abc to p (Ericson, Real-Time Collision Detection).
@@ -350,6 +449,61 @@ mod tests {
         }
         let (q, n) = bvh.closest_point(Vec3::new(0.0, 0.0, -2.0), 5.0).unwrap();
         assert!((q.z - 0.0).abs() < 1e-5 && n.z < -0.9, "{q} {n}");
+    }
+
+    #[test]
+    fn segment_clear_matches_every_triangle() {
+        let mut m = Mesh::default();
+        for i in 0..8 {
+            for j in 0..8 {
+                let mut c = Mesh::cuboid(Vec3::splat(1.0));
+                for p in &mut c.positions {
+                    *p += Vec3::new(i as f32 * 2.0, j as f32 * 2.0, (i + j) as f32 * 0.3);
+                }
+                m.append(&c);
+            }
+        }
+        // A thin wall that rays spaced 1 mm apart step over.
+        let mut wall = Mesh::cuboid(Vec3::new(0.15, 4.0, 8.0));
+        for p in &mut wall.positions {
+            *p += Vec3::new(8.45, 8.0, 3.0);
+        }
+        m.append(&wall);
+        let bvh = Bvh::from_mesh(&m, &Mat4::IDENTITY);
+        for k in 0..400 {
+            let a = Vec3::new(
+                (k % 23) as f32 * 0.8 - 1.0,
+                (k % 17) as f32 * 1.1 - 1.0,
+                6.0 + (k % 3) as f32,
+            );
+            let d = Vec3::new(
+                0.2 * ((k % 5) as f32 - 2.0),
+                0.2 * ((k % 7) as f32 - 3.0),
+                -1.0,
+            )
+            .normalize();
+            let b = a + d * (3.0 + (k % 11) as f32);
+            let radius = 0.2 + (k % 4) as f32 * 0.3;
+            let brute = bvh
+                .triangles()
+                .iter()
+                .all(|t| segment_triangle_dist2(a, b, t[0], t[1], t[2]) > radius * radius);
+            assert_eq!(
+                bvh.segment_clear(a, b, radius),
+                brute,
+                "{k}: {a} {b} {radius}"
+            );
+        }
+        // The wall alone (x from 8.375 to 8.525): straight through it, just beside it, and so
+        // close that the tube around the segment touches it.
+        let wall = Bvh::from_mesh(&wall, &Mat4::IDENTITY);
+        let along = |x: f32| (Vec3::new(x, 8.0, -5.0), Vec3::new(x, 8.0, 20.0));
+        assert!(!wall.segment_clear(along(8.5).0, along(8.5).1, 0.01));
+        assert!(wall.segment_clear(along(9.2).0, along(9.2).1, 0.5));
+        assert!(!wall.segment_clear(along(9.0).0, along(9.0).1, 0.5));
+        // A point is a segment of no length.
+        assert!(!wall.segment_clear(Vec3::new(8.5, 8.0, 3.0), Vec3::new(8.5, 8.0, 3.0), 0.1));
+        assert!(wall.segment_clear(Vec3::new(20.0, 20.0, 3.0), Vec3::new(20.0, 20.0, 3.0), 0.1));
     }
 
     #[test]

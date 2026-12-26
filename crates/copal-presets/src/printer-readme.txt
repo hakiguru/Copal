@@ -25,12 +25,7 @@ with you, or write one (the values below are only an example):
 
     [file]
     format = "goo"                   # the file the printer reads
-    format_version = "V3.0"
-    thumbnails = [[116, 116], [290, 290]]
-    anti_aliasing_levels = 8
-
-    [motion]
-    supports_tsmc = true             # two-stage lift and retract
+    format_version = "V3.0"          # the version of that file the printer reads
 
     [sources]
     values = "where the numbers come from"
@@ -40,7 +35,7 @@ is "my/<file name>"; brand and model are taken from the file name when they are 
 
 A file saved again under the same name replaces the older one.
 
-Copal writes .goo files today. A printer with another format can be laid out and prepared, and
-it exports as soon as Copal learns that format.
+Copal writes .goo files today, version V3.0. A printer with another format, or another version
+of .goo, can be laid out and prepared, and it exports as soon as Copal learns that format.
 
 Resins live next door, in the "resins" folder.

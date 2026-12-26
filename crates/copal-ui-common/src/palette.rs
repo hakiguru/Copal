@@ -74,6 +74,8 @@ pub struct Palette {
     /// Background of selected list rows and text selection.
     pub selection: Color32,
     pub error: Color32,
+    /// "All is well": the tick after a step that worked.
+    pub ok: Color32,
     // 3D view
     pub plate: Color32,
     pub plate_edge: Color32,
@@ -122,6 +124,7 @@ impl Palette {
         primary_fill_hover: rgb(66, 68, 73),
         selection: Color32::from_rgba_premultiplied(60, 31, 5, 64),
         error: rgb(240, 96, 80),
+        ok: rgb(96, 200, 110),
         plate: rgb(40, 42, 45),
         plate_edge: rgb(200, 100, 18),
         grid: rgb(56, 58, 62),
@@ -155,6 +158,7 @@ impl Palette {
         primary_fill_hover: rgb(255, 245, 235),
         selection: Color32::from_rgba_premultiplied(42, 21, 2, 44),
         error: rgb(200, 40, 30),
+        ok: rgb(30, 140, 50),
         plate: rgb(252, 252, 253),
         plate_edge: rgb(232, 112, 10),
         grid: rgb(222, 225, 230),
@@ -188,6 +192,7 @@ impl Palette {
         primary_fill_hover: rgb(255, 222, 180),
         selection: Color32::from_rgba_premultiplied(120, 60, 8, 60),
         error: rgb(190, 42, 28),
+        ok: rgb(56, 140, 60),
         plate: rgb(246, 238, 226),
         plate_edge: amber::SHADOW,
         grid: rgb(222, 207, 188),
@@ -221,6 +226,7 @@ impl Palette {
         primary_fill_hover: rgb(74, 24, 3),
         selection: rgb(132, 44, 4),
         error: ink::ERROR,
+        ok: rgb(130, 200, 110),
         plate: ink::BASE,
         plate_edge: rgb(141, 46, 5),
         grid: ink::LINE,

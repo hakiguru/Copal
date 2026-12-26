@@ -4,6 +4,7 @@
 //! - [`camera`], [`render`], [`gizmo`], [`view3d`]: the OpenGL 3D view with handles.
 //! - [`workspace`], [`panels`], [`files`]: state and panels both apps share.
 //! - [`hotkeys`]: keyboard shortcuts the user can change, and their window.
+//! - [`i18n`]: interface language (English, Russian) and the `t!` macro.
 //! - [`desktop`]: the app's name and icon in the taskbar.
 
 pub mod camera;
@@ -12,6 +13,7 @@ pub mod desktop;
 pub mod files;
 pub mod gizmo;
 pub mod hotkeys;
+pub mod i18n;
 pub mod layout;
 pub mod look;
 pub mod palette;

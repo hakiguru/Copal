@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -37,6 +37,8 @@ toml = "1"
 rayon = "1"
 egui_glow = "0.37"
 glow = "0.17"
+fluent-bundle = "0.15"
+unic-langid = "0.9"
 
 [workspace.lints.rust]
 # Only the OpenGL renderer (crates/copal-ui-common/src/render.rs) may use unsafe.

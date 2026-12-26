@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use copal_core::presets::{PrintSettings, Printer};
+use copal_core::presets::{PrintSettings, Printer, SupportSettings};
 use copal_core::time::DateTime;
 use copal_core::{Document, library};
 pub use copal_slice::SectionQuad;
@@ -24,6 +24,17 @@ pub enum ExportError {
     UnknownPrinter(String),
     #[error("Copal can not write `.{0}` files yet")]
     UnsupportedFormat(String),
+    #[error(
+        "Copal writes .{format} {written}, this printer reads {wanted}. Fix `format_version` in \
+         the printer file if that is wrong"
+    )]
+    UnsupportedVersion {
+        format: String,
+        written: &'static str,
+        wanted: String,
+    },
+    #[error("these print settings can not be printed: {0}")]
+    BadSettings(String),
     #[error("there is nothing to slice: the plate is empty")]
     Empty,
     #[error("`{0}` is outside the build plate")]
@@ -119,7 +130,7 @@ pub fn plate_from_below(doc: &Document, line_mm: f32) -> (Vec<[Vec3; 3]>, Vec<[V
 pub fn scene_triangles(doc: &Document) -> SceneTriangles {
     let mut out = SceneTriangles::default();
     for o in doc.objects() {
-        object_triangles(o, &mut out);
+        object_triangles(o, &doc.settings.supports, &mut out);
     }
     out
 }
@@ -134,7 +145,11 @@ fn mesh_triangles(m: &copal_core::supports::Mesh, out: &mut Vec<[Vec3; 3]>) {
 
 /// Everything one object adds to the slices: the model, its hollow inside (inside out), drain
 /// holes (inside out) and its supports with the raft.
-pub fn object_triangles(o: &copal_core::SceneObject, out: &mut SceneTriangles) {
+pub fn object_triangles(
+    o: &copal_core::SceneObject,
+    supports: &SupportSettings,
+    out: &mut SceneTriangles,
+) {
     let m = o.transform.matrix();
     let flip = m.determinant() < 0.0;
     let placed = |mesh: &copal_core::supports::Mesh, out: &mut Vec<[Vec3; 3]>| {
@@ -161,17 +176,20 @@ pub fn object_triangles(o: &copal_core::SceneObject, out: &mut SceneTriangles) {
     }
     if let Some(s) = &o.prep.supports {
         mesh_triangles(
-            &copal_core::supports::build_mesh(s, o.transform.translation).mesh,
+            &copal_core::supports::build_mesh(s, o.transform.translation, supports).mesh,
             &mut out.keep,
         );
     }
 }
 
 /// Bounds of what an object prints, supports and raft included.
-pub fn object_print_bounds(o: &copal_core::SceneObject) -> Option<(Vec3, Vec3)> {
+pub fn object_print_bounds(
+    o: &copal_core::SceneObject,
+    supports: &SupportSettings,
+) -> Option<(Vec3, Vec3)> {
     let mut b = o.world_bounds().map(|b| (b.min, b.max))?;
     if let Some(s) = &o.prep.supports {
-        let mesh = copal_core::supports::build_mesh(s, o.transform.translation);
+        let mesh = copal_core::supports::build_mesh(s, o.transform.translation, supports);
         if let Some(sb) = mesh.mesh.bounds() {
             b = (b.0.min(sb.min), b.1.max(sb.max));
         }
@@ -265,17 +283,18 @@ pub fn object_cut_faces(
 /// in plate coordinates.
 pub fn cut_faces(
     o: &copal_core::SceneObject,
+    supports: &SupportSettings,
     z: f32,
     max_pixels: u32,
 ) -> (Vec<SectionQuad>, Vec<SectionQuad>) {
-    let supports = o.prep.supports.as_ref().map(|s| {
-        copal_core::supports::build_mesh(s, o.transform.translation)
+    let mesh = o.prep.supports.as_ref().map(|s| {
+        copal_core::supports::build_mesh(s, o.transform.translation, supports)
             .mesh
             .clone()
     });
     object_cut_faces(
         o,
-        supports.as_ref().map(|m| (m, glam::Mat4::IDENTITY)),
+        mesh.as_ref().map(|m| (m, glam::Mat4::IDENTITY)),
         z,
         max_pixels,
     )
@@ -298,7 +317,7 @@ pub fn check_fits(doc: &Document, printer: &Printer) -> Result<(), ExportError> 
     let [w, d, h] = printer.volume_mm();
     let eps = 1e-3;
     for o in doc.objects() {
-        let Some((min, max)) = object_print_bounds(o) else {
+        let Some((min, max)) = object_print_bounds(o, &doc.settings.supports) else {
             continue;
         };
         if min.x < -w / 2.0 - eps
@@ -390,6 +409,80 @@ pub fn profile_name(doc: &Document) -> String {
         .unwrap_or_else(|| format!("{microns}u"))
 }
 
+/// The version of the `.goo` format Copal writes.
+pub const GOO_VERSION: &str = "V3.0";
+
+/// Checks the printer file and the print settings before anything is sliced: settings no printer
+/// could print are refused with the reason, instead of being written into a file.
+pub fn check_printable(printer: &Printer, s: &PrintSettings) -> Result<(), ExportError> {
+    let wanted = printer.file.format_version.trim();
+    if printer.file.format == "goo"
+        && !wanted.is_empty()
+        && !wanted.eq_ignore_ascii_case(GOO_VERSION)
+    {
+        return Err(ExportError::UnsupportedVersion {
+            format: "goo".into(),
+            written: GOO_VERSION,
+            wanted: wanted.to_string(),
+        });
+    }
+    let e = &s.exposure;
+    let m = &s.motion;
+    let bad = |what: String| Err(ExportError::BadSettings(what));
+    if !(0.005..=0.5).contains(&e.layer_height_mm) {
+        return bad("the layer height must be between 0.005 and 0.5 mm".into());
+    }
+    if !e.exposure_s.is_finite() || e.exposure_s <= 0.0 {
+        return bad("the exposure time must be above 0 s".into());
+    }
+    if e.bottom_layers > 0 && (!e.bottom_exposure_s.is_finite() || e.bottom_exposure_s <= 0.0) {
+        return bad("the bottom exposure time must be above 0 s".into());
+    }
+    if e.light_pwm == 0 {
+        return bad("the light power is 0, so nothing would be exposed".into());
+    }
+    for (what, d, v) in [
+        ("bottom lift", m.bottom_lift_mm, m.bottom_lift_speed),
+        (
+            "bottom retract",
+            m.bottom_retract_mm,
+            m.bottom_retract_speed,
+        ),
+        ("lift", m.lift_mm, m.lift_speed),
+        ("retract", m.retract_mm, m.retract_speed),
+    ] {
+        for i in 0..2 {
+            if !d[i].is_finite() || d[i] < 0.0 {
+                return bad(format!(
+                    "the {what} distance of stage {} must be 0 or more",
+                    i + 1
+                ));
+            }
+            if d[i] > 0.0 && (!v[i].is_finite() || v[i] <= 0.0) {
+                return bad(format!(
+                    "the {what} of stage {} moves {} mm at a speed of 0: set a speed in mm/min",
+                    i + 1,
+                    d[i]
+                ));
+            }
+        }
+    }
+    for (what, w) in [
+        (
+            "wait after exposure (bottom)",
+            m.bottom_rest_after_exposure_s,
+        ),
+        ("wait after retract (bottom)", m.bottom_rest_after_retract_s),
+        ("wait after exposure", m.rest_after_exposure_s),
+        ("wait after retract", m.rest_after_retract_s),
+    ] {
+        if !w.is_finite() || w < 0.0 {
+            return bad(format!("the {what} must be 0 s or more"));
+        }
+    }
+    Ok(())
+}
+
 /// Slices `doc` and writes a `.goo` file to `path`.
 ///
 /// `progress` gets values from 0 to 1. Setting `cancel` stops the export and removes the
@@ -406,6 +499,7 @@ pub fn export(
     }
     check_fits(doc, &printer)?;
     let settings = doc.settings.print;
+    check_printable(&printer, &settings)?;
     let slicer = slicer_for(doc, &printer, &settings);
     let layers = slicer.layer_count();
     let tris = scene_triangles(doc).visible();
@@ -498,6 +592,7 @@ fn make_header(doc: &Document, printer: &Printer, s: &PrintSettings, layers: u32
     let aa = m.anti_aliasing.max(1) as u16;
     let name = printer.name();
     Header {
+        version: GOO_VERSION.into(),
         file_time: DateTime::now().iso(),
         printer_name: name.clone(),
         printer_type: name,
@@ -677,6 +772,51 @@ mod tests {
         let (def0, _) = f.layer(0).unwrap();
         assert_eq!(def0.exposure_s, 30.0);
         assert_eq!(def0.lift[0], (5.0, 60.0));
+    }
+
+    #[test]
+    fn refuses_settings_no_printer_could_print() {
+        copal_core::set_library(test_library());
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new(Document::new("x"));
+        s.run_script("project.set_printer printer=my/test-printer\nobject.add_cube size=2")
+            .unwrap();
+        let path = dir.path().join("x.goo");
+        let run = |s: &Session| export(&s.doc, &path, &|_| {}, &AtomicBool::new(false));
+        let printer = copal_core::presets::test_printer();
+        assert!(check_printable(&printer, &s.doc.settings.print).is_ok());
+
+        // A second stage that moves, at a speed of 0.
+        s.doc.settings.print.motion.lift_mm = [2.0, 1.0];
+        s.doc.settings.print.motion.lift_speed = [45.0, 0.0];
+        let err = run(&s).unwrap_err();
+        assert!(matches!(err, ExportError::BadSettings(_)), "{err}");
+        assert!(!path.exists());
+        s.doc.settings.print.motion.lift_speed = [45.0, 180.0];
+        assert!(run(&s).is_ok());
+
+        // No light, no exposure, no layers thick enough to see.
+        let mut p = s.doc.settings.print;
+        p.exposure.light_pwm = 0;
+        let err = check_printable(&printer, &p).unwrap_err();
+        assert!(matches!(err, ExportError::BadSettings(_)), "{err}");
+        let mut p = s.doc.settings.print;
+        p.exposure.exposure_s = 0.0;
+        let err = check_printable(&printer, &p).unwrap_err();
+        assert!(matches!(err, ExportError::BadSettings(_)), "{err}");
+        let mut p = s.doc.settings.print;
+        p.exposure.layer_height_mm = 0.0;
+        let err = check_printable(&printer, &p).unwrap_err();
+        assert!(matches!(err, ExportError::BadSettings(_)), "{err}");
+
+        // A printer that reads another version of the format.
+        let mut old = printer.clone();
+        old.file.format_version = "V1.2".into();
+        let err = check_printable(&old, &s.doc.settings.print).unwrap_err();
+        assert!(
+            matches!(err, ExportError::UnsupportedVersion { .. }),
+            "{err}"
+        );
     }
 
     #[test]

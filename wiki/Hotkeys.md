@@ -35,7 +35,7 @@ the default keys.
 | Key | Action |
 |---|---|
 | `1` / `2` / `3` | Layout / Prepare / Export |
-| `Alt+1` / `Alt+2` / `Alt+3` | Show or hide tools / settings / console |
+| `Alt+1` / `Alt+2` / `Alt+3` or `Alt+F12` | Show or hide tools / settings / console |
 | `` ` `` | Type in the console |
 | `Esc` | Cancel a running export, leave the Select / Add / Erase tool, or deselect |
 
@@ -82,10 +82,10 @@ The snap steps are in the **Layout** tab: 1 mm, 15° and 10 % by default.
 | `Ctrl+U` / `Ctrl+Shift+U` | Auto supports / Remove supports |
 | `I` | Check islands |
 | `Ctrl+H` / `Ctrl+Shift+H` | Hollow / Make solid |
-| `Ctrl+J` | Drain holes at the lowest points |
+| `Ctrl+J` | Drain holes at the lowest points (Auto holes) |
 
-`Ctrl+P`, `Ctrl+U`, `Ctrl+H` and `Ctrl+J` work from any step and take you to Prepare.
-`Ctrl+T` works from any step too.
+`Ctrl+P`, `Ctrl+U` and `Ctrl+H` work from any step and take you to Prepare.
+`Ctrl+J` and `Ctrl+T` work from any step too.
 
 ## Export
 | Key | Action |
@@ -99,5 +99,6 @@ The snap steps are in the **Layout** tab: 1 mm, 15° and 10 % by default.
 | ↑ / ↓ | Earlier / later commands |
 | `Tab` | Complete a command, a setting or a name |
 
-Coming with Blender-style editing (0.6): `Tab` for Edit mode, `X` `Y` `Z` axis locks after
-`G` / `R` / `S`, typed values, vertex / edge / face selection.
+Coming with 0.5: `X` `Y` `Z` axis locks after `G` / `R` / `S`, typed values while scaling.
+Blender-style Edit mode (`Tab`, vertex / edge / face selection) is not planned for now; `X` is
+Delete today, and `1` `2` `3` are the steps.

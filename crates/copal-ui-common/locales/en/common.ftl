@@ -1,0 +1,59 @@
+# Words every module shares. A module uses these ids when its text is exactly this word with the
+# same meaning; anything else gets an id of its own in the module's file.
+
+ok = OK
+cancel = Cancel
+close = Close
+apply = Apply
+yes = Yes
+no = No
+add = Add
+remove = Remove
+delete = Delete
+edit = Edit
+open = Open
+save = Save
+copy = Copy
+paste = Paste
+undo = Undo
+redo = Redo
+reset = Reset
+default = Default
+none = None
+all = All
+auto = Auto
+on = On
+off = Off
+show = Show
+hide = Hide
+back = Back
+next = Next
+previous = Previous
+search = Search
+name = Name
+file = File
+folder = Folder
+model = Model
+object = Object
+project = Project
+printer = Printer
+resin = Resin
+supports = Supports
+layer = Layer
+layers = Layers
+settings = Settings
+tools = Tools
+console = Console
+export = Export
+import = Import
+loading = Loading…
+error = Error
+warning = Warning
+done = Done
+language = Language
+language-auto = Auto
+language-en = English
+language-ru = Русский
+
+# Used by the tests of crates/copal-ui-common/src/i18n.rs only.
+test-layer-of = Layer { $n } of { $total }

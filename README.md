@@ -87,13 +87,15 @@ All three share one engine, so a project made in one opens in the others.
 - Print history: every export with a picture, settings, rating, notes and a copy of the project
 - Your own presets for exposure, motion, supports, hollowing and layout; save your own resin
 - Your own printers and resins as small text files
+- Interface in English and Russian (Settings → Look → Language); the console and the command line
+  stay English
 - Everything also from the terminal: `copal-cli` and an interactive shell, with a `render`
   command that saves a picture of the plate
 
 **Coming next**
-- Exposure calibration, `.ctb`, more printers
-- Later: Blender-style edit mode, booleans and cutting, many more formats, GPU slicing, sending
-  to the printer over Wi-Fi
+- 0.5: exact size and fit, mesh repair, cut / split / merge, booleans, measuring
+- Then: `.ctb` and a community presets section on GitHub, the calibration wizard, more printer
+  formats, sending to the printer over Wi-Fi
 
 ## Platforms
 
@@ -120,13 +122,13 @@ The user guide lives in the [wiki](https://github.com/hakiguru/Copal/wiki).
 - [x] **0.2** Supports with braces and a raft, hollowing, drain holes, islands, your own resins
 - [x] **0.3** One-click prepare, auto orientation, supports as a lattice, checked drain holes,
       hotkeys, your own printers
-- [ ] **Next** Calibration, `.ctb`, more printers
 - [x] **0.4** Orientation on all axes, supports only where they are needed, bases under the
       supports, layer slider, print cost, keys you can change
-- [ ] **0.5** Mesh repair, multi-plate, measuring
-- [ ] **0.6** Blender-style editing, booleans, cut with keys
-- [ ] **0.7** All major file formats, a shared collection of printer and resin files
-- [ ] **0.8** GPU slicing, sending to printer over Wi-Fi, advanced calibration
+- [ ] **0.5** The model: exact size, mesh repair, cut / split / merge, booleans, measuring
+- [ ] **0.6** `.ctb`, community presets on GitHub
+- [ ] **0.7** Calibration wizard, problems found before the print, faces kept clean of supports
+- [ ] **0.8** More printer formats, sending to the printer over Wi-Fi
+- [ ] **0.9** Speed, reliability, packages, guide in two languages
 - [ ] **1.0** Stable release
 
 ## Themes
@@ -177,7 +179,7 @@ cargo run --release -p copal-cli -- --help
 
 ```sh
 copal-cli presets add printer "Printer 1" brand=Acme resolution=11520,5120 \
-  size=218.88,122.88 height=200 format=goo mirror_y=true tsmc=true   # your printer, once
+  size=218.88,122.88 height=200 format=goo mirror_y=true   # your printer, once
 copal-cli new part.copal --printer my/printer-1
 copal-cli import part.copal model.stl
 copal-cli run part.copal object.rotate id=1 x=30
@@ -227,6 +229,8 @@ anything you like, just keep the copyright notice.
 проверка результата. В 0.4 автоориентация ставит модель на угол, поддержки ставятся только там,
 где без них не обойтись, а под ними лежит сетка из площадок. Принтеры и смолы в программу не
 входят: их добавляют своими файлами.
+Интерфейс программы на русском и английском: язык выбирается в настройках (Настройки →
+Оформление → Язык). Консоль и командная строка остаются английскими.
 План — в [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 </details>

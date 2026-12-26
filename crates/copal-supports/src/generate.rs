@@ -565,16 +565,21 @@ impl Router<'_> {
         if len < 1e-4 {
             return true;
         }
-        let dir = d / len;
-        let (u, v) = {
-            let u = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
-            let u = (u - dir * u.dot(dir)).normalize();
-            (u, dir.cross(u))
-        };
-        let offsets = [Vec3::ZERO, u, -u, v, -v];
-        offsets
-            .iter()
-            .all(|o| !self.occluded(a + *o * clearance, dir, 1e-4, len))
+        if clearance <= 0.0 {
+            return !self.occluded(a, d / len, 1e-4, len);
+        }
+        // The whole tube around the segment, not a few rays beside it: a thin wall of the model
+        // can lie between two rays, and a support driven through it would be printed inside
+        // the model.
+        self.bvh.segment_clear(a, b, clearance)
+            && self
+                .inner
+                .is_none_or(|inner| inner.segment_clear(a, b, clearance))
+    }
+
+    /// Radius of the body at its foot, for a body of `diameter` at the top.
+    fn foot_radius(&self, diameter: f32) -> f32 {
+        diameter / 2.0 * self.s.body_base_diameter_mm / self.s.diameter_mm.max(1e-3)
     }
 
     /// Can a vertical body stand from `top` down to the plate?
@@ -592,6 +597,8 @@ impl Router<'_> {
     fn route(&self, p: Vec3, n: Vec3, diameter: f32, tip_length: f32) -> Option<Route> {
         let len = tip_length.max(0.5);
         let r = diameter / 2.0;
+        // The body is widest at its foot.
+        let rb = self.foot_radius(diameter);
         // Tip directions: along the normal but pointing down, then some alternatives.
         let mut base = (n + Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
         if base.z > -0.5 {
@@ -614,7 +621,7 @@ impl Router<'_> {
             if !self.clear(start, joint, 0.0) {
                 continue;
             }
-            if self.column_clear(joint, r) {
+            if self.column_clear(joint, rb) {
                 return Some(Route {
                     joint,
                     knee: None,
@@ -631,7 +638,7 @@ impl Router<'_> {
                         continue;
                     }
                     if self.clear(joint, knee, r + self.s.safe_distance_mm * 0.5)
-                        && self.column_clear(knee, r)
+                        && self.column_clear(knee, rb)
                     {
                         return Some(Route {
                             joint,
@@ -681,6 +688,7 @@ impl Router<'_> {
         room: u8,
     ) -> Option<(usize, Vec3)> {
         let r = dia / 2.0;
+        let rb = self.foot_radius(dia);
         let here = joint.truncate();
         let mut near: Vec<(f32, usize)> = trunks
             .iter()
@@ -699,7 +707,7 @@ impl Router<'_> {
         for (d, k) in near.into_iter().take(3) {
             let knee = trunks[k].xy.extend(joint.z - d * 1.2);
             if self.clear(joint, knee, r + self.s.safe_distance_mm * 0.5)
-                && self.column_clear(knee, r)
+                && self.column_clear(knee, rb)
             {
                 return Some((k, knee));
             }
@@ -838,6 +846,7 @@ pub fn generate_for(
     let mut set = SupportSet {
         raft_thickness: s.raft_thickness_mm,
         base_diameter: s.base_diameter_mm,
+        base_height: s.base_height_mm,
         ..SupportSet::default()
     };
     if let Some(k) = keep {
@@ -1087,7 +1096,13 @@ fn brace_pair(set: &mut SupportSet, router: &Router, position: Vec3, a: u32, b: 
         let d = to.extend(z + rise) - p0;
         let len = d.length();
         // The ends sit inside the bodies, so only the middle has to be clear.
-        if len > 1.0 && !router.occluded(p0, d / len, 0.5, len - 0.5) {
+        if len > 1.0
+            && router.clear(
+                p0 + d / len * 0.5,
+                p0 + d / len * (len - 0.5),
+                dia / 2.0 + 0.1,
+            )
+        {
             let (ia, ib) = if forward { (a, b) } else { (b, a) };
             set.braces.push(Brace {
                 a: ia,
@@ -1206,8 +1221,13 @@ fn tie_pair(set: &mut SupportSet, router: &Router, position: Vec3, a: u32, b: u3
     let p0 = pa.extend(z);
     let d = pb.extend(z) - p0;
     let len = d.length();
+    let diameter = (0.6 * sa.diameter.min(sb.diameter)).max(0.4);
     // The ends sit inside the bodies, so only the middle has to be clear.
-    if router.occluded(p0, d / len, 0.5, len - 0.5) {
+    if !router.clear(
+        p0 + d / len * 0.5,
+        p0 + d / len * (len - 0.5),
+        diameter / 2.0 + 0.1,
+    ) {
         return 0;
     }
     set.braces.push(Brace {
@@ -1215,7 +1235,7 @@ fn tie_pair(set: &mut SupportSet, router: &Router, position: Vec3, a: u32, b: u3
         b,
         za: z - position.z,
         zb: z - position.z,
-        diameter: (0.6 * sa.diameter.min(sb.diameter)).max(0.4),
+        diameter,
     });
     1
 }
@@ -1310,6 +1330,8 @@ pub fn add_manual_for(
         set.raft_thickness = s.raft_thickness_mm;
         set.base_diameter = s.base_diameter_mm;
     }
+    // The height of the feet follows the setting, so a new support stands on what is drawn.
+    set.base_height = s.base_height_mm;
     let raft_wanted = s.raft;
     set.base = s.base;
     if raft_wanted && s.base == BaseKind::Raft && !set.has_base() {
@@ -1500,7 +1522,7 @@ mod tests {
         // The feet are tied into one piece by a lattice on the plate.
         assert!(set.raft.is_empty() && set.pads.is_empty());
         assert!(set.bars.len() >= 5, "{} bars", set.bars.len());
-        let mesh = build_mesh(&set, pos);
+        let mesh = build_mesh(&set, pos, &s);
         assert!(mesh.mesh.volume() > 0.0);
         assert_eq!(mesh.ranges.len(), set.supports.len());
     }
@@ -1984,6 +2006,158 @@ mod tests {
         // The same box seen as solid has only its bottom to hold.
         let solid = generate(&body, pos, &s, Mode::Islands, None);
         assert!(solid.supports.iter().all(|x| x.tip.z < 0.5));
+    }
+
+    /// How deep the vertices of a support mesh reach into the model, and how many do.
+    fn reach_into(set: &SupportSet, bvh: &Bvh, pos: Vec3, s: &SupportSettings) -> (usize, f32) {
+        let built = build_mesh(set, pos, s);
+        let (mut count, mut deepest) = (0usize, 0.0f32);
+        for (_, range) in &built.ranges {
+            for t in &built.mesh.triangles[range.clone()] {
+                for i in t {
+                    let v = built.mesh.positions[*i as usize];
+                    if bvh.winding(v) >= 1 {
+                        let d = bvh
+                            .closest_point(v, 5.0)
+                            .map_or(5.0, |(q, _)| q.distance(v));
+                        count += 1;
+                        deepest = deepest.max(d);
+                    }
+                }
+            }
+        }
+        (count, deepest)
+    }
+
+    #[test]
+    fn supports_reach_into_the_model_only_at_their_tips() {
+        let s = SupportSettings::default();
+        let (bvh, pos) = tilted_cube(6.0);
+        let set = generate(&bvh, pos, &s, Mode::Auto, None);
+        assert!(!set.supports.is_empty());
+        // With the tip depth of the settings the round tips reach 0.1 mm in, a hair more where
+        // the face is sloped. With no depth at all they only touch.
+        let (count, deepest) = reach_into(&set, &bvh, pos, &s);
+        assert!(count > 0 && deepest <= s.tip_embed_mm + 0.15, "{deepest}");
+        let touch = SupportSettings {
+            tip_embed_mm: 0.0,
+            ..s
+        };
+        let (_, deepest) = reach_into(&set, &bvh, pos, &touch);
+        assert!(deepest <= 0.15, "{deepest}");
+        // Twice the depth, twice as deep.
+        let deeper = SupportSettings {
+            tip_embed_mm: 0.2,
+            ..s
+        };
+        let (_, deepest) = reach_into(&set, &bvh, pos, &deeper);
+        assert!(
+            deepest > s.tip_embed_mm + 0.05 && deepest <= 0.35,
+            "{deepest}"
+        );
+    }
+
+    #[test]
+    fn nothing_is_driven_through_a_thin_wall() {
+        // A plate with a thin fin hanging under it. Supports under the plate stand right next
+        // to the fin, and a body that only checks a few rays beside it would cut through.
+        let lift = 6.0;
+        let mut plate = Mesh::cuboid(Vec3::new(24.0, 12.0, 3.0));
+        for p in &mut plate.positions {
+            *p += Vec3::new(0.0, 0.0, lift + 10.0);
+        }
+        let mut fin = Mesh::cuboid(Vec3::new(0.2, 12.0, 9.0));
+        for p in &mut fin.positions {
+            *p += Vec3::new(0.6, 0.0, lift + 1.0);
+        }
+        let fin_bvh = Bvh::from_mesh(&fin, &Mat4::IDENTITY);
+        let mut both = plate.clone();
+        both.append(&fin);
+        let pos = Vec3::ZERO;
+        let bvh = Bvh::from_mesh(&both, &Mat4::IDENTITY);
+        let s = SupportSettings::default();
+        let set = generate(&bvh, pos, &s, Mode::Auto, None);
+        let under = set
+            .supports
+            .iter()
+            .filter(|x| x.tip.z > lift + 9.0 && (x.tip.x - 0.6).abs() < 4.0)
+            .count();
+        assert!(
+            under >= 4,
+            "only {under} supports under the plate: {:?}",
+            set.supports
+        );
+        for sp in &set.supports {
+            let joint = sp.joint + pos;
+            let top = sp.column_top() + pos;
+            // The body and the bend stay out of the fin.
+            assert!(
+                fin_bvh.segment_clear(joint, top, sp.diameter / 2.0 - 0.05),
+                "support {} goes through the fin: {sp:?}",
+                sp.id
+            );
+            if sp.foot == Foot::Plate {
+                let bottom = Vec3::new(top.x, top.y, set.base_top());
+                assert!(
+                    fin_bvh.segment_clear(top, bottom, sp.diameter / 2.0 - 0.05),
+                    "support {} goes through the fin: {sp:?}",
+                    sp.id
+                );
+            }
+        }
+        for b in &set.braces {
+            let (sa, sb) = (set.get(b.a).unwrap(), set.get(b.b).unwrap());
+            let p0 = sa.column_top().truncate().extend(b.za) + pos;
+            let p1 = sb.column_top().truncate().extend(b.zb) + pos;
+            assert!(
+                fin_bvh.segment_clear(p0, p1, b.diameter / 2.0 - 0.05),
+                "a brace goes through the fin: {b:?}"
+            );
+        }
+        // The tip of a support on the plate right beside the fin must not be inside it.
+        for sp in &set.supports {
+            assert!(
+                fin_bvh.segment_clear(sp.tip + pos, sp.joint + pos, 0.0) || sp.tip.z < lift + 1.5
+            );
+        }
+    }
+
+    #[test]
+    fn a_wider_foot_keeps_clear_of_the_model() {
+        // The plate and the thin fin of the test above, with bodies that grow from 1.2 mm at
+        // the top to 3 mm at the foot: the foot is what has to stay out of the fin.
+        let lift = 6.0;
+        let mut plate = Mesh::cuboid(Vec3::new(24.0, 12.0, 3.0));
+        for p in &mut plate.positions {
+            *p += Vec3::new(0.0, 0.0, lift + 10.0);
+        }
+        let mut fin = Mesh::cuboid(Vec3::new(0.2, 12.0, 9.0));
+        for p in &mut fin.positions {
+            *p += Vec3::new(0.6, 0.0, lift + 1.0);
+        }
+        let fin_bvh = Bvh::from_mesh(&fin, &Mat4::IDENTITY);
+        let mut both = plate.clone();
+        both.append(&fin);
+        let bvh = Bvh::from_mesh(&both, &Mat4::IDENTITY);
+        let s = SupportSettings {
+            body_base_diameter_mm: 3.0,
+            ..SupportSettings::default()
+        };
+        let set = generate(&bvh, Vec3::ZERO, &s, Mode::Auto, None);
+        assert!(!set.supports.is_empty());
+        for sp in &set.supports {
+            if sp.foot != Foot::Plate {
+                continue;
+            }
+            let top = sp.column_top();
+            let bottom = Vec3::new(top.x, top.y, set.base_top());
+            let foot = sp.diameter / 2.0 * s.body_base_diameter_mm / s.diameter_mm;
+            assert!(
+                fin_bvh.segment_clear(top, bottom, foot - 0.05),
+                "support {} with a wide foot goes through the fin: {sp:?}",
+                sp.id
+            );
+        }
     }
 
     #[test]

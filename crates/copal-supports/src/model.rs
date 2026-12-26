@@ -277,6 +277,9 @@ pub struct DrainHole {
     pub dir: Vec3,
     pub diameter: f32,
     pub depth: f32,
+    /// Placed by "Auto holes" (replaced the next time it runs; holes placed by hand stay).
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Longest bar of the lattice between neighbours, mm. Longer bars only join groups of feet

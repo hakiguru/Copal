@@ -15,6 +15,7 @@ use crate::camera::Ray;
 use crate::gizmo::{self, Drag, Gizmo, Handle};
 use crate::look::Look;
 use crate::render::{ColorVertex, DrawObject, Frame3d, Renderer};
+use crate::t;
 use crate::widgets;
 use crate::workspace::{Step, Workspace};
 
@@ -455,9 +456,15 @@ impl Workspace {
         let outside = self.outside_plate();
         if !outside.is_empty() {
             let text = if outside.len() == 1 {
-                format!("{} is outside the build volume", outside[0])
+                t!(
+                    "view3d-is-outside-the-build-volume",
+                    "name" => outside[0].clone()
+                )
             } else {
-                format!("{} models are outside the build volume", outside.len())
+                t!(
+                    "view3d-models-are-outside-the-build-volume",
+                    "count" => outside.len()
+                )
             };
             ui.painter().text(
                 rect.center_bottom() - vec2(0.0, 42.0),
@@ -471,17 +478,13 @@ impl Workspace {
         if self.step == Step::Prepare {
             let hint = match self.prep.tool {
                 crate::prep::PrepTool::Look => None,
-                crate::prep::PrepTool::Select => {
-                    Some("Click supports to select · Shift+click adds · Delete removes · Esc stops")
-                }
+                crate::prep::PrepTool::Select => Some(t!("view3d-click-supports-to-select")),
                 crate::prep::PrepTool::AddSupport => {
-                    Some("Click on the model to add a support · Esc stops")
+                    Some(t!("view3d-click-on-the-model-to-add-a-support"))
                 }
-                crate::prep::PrepTool::Erase => {
-                    Some("Click a support to remove it with its ties · Esc stops")
-                }
+                crate::prep::PrepTool::Erase => Some(t!("view3d-click-a-support-to-remove-it")),
                 crate::prep::PrepTool::AddHole => {
-                    Some("Click on the model to add a drain hole · Esc stops")
+                    Some(t!("view3d-click-on-the-model-to-add-a-drain-hole"))
                 }
             };
             if let Some(h) = hint {
@@ -516,7 +519,7 @@ impl Workspace {
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                format!("3D view not available: {e}"),
+                t!("view3d-3d-view-not-available", "error" => e),
                 FontId::proportional(14.0),
                 look.pal.error,
             );
@@ -570,19 +573,23 @@ impl Workspace {
         };
         let t = self.doc().object(id)?.transform;
         Some(match handle {
-            Some(Handle::Ring(_)) => format!(
-                "rotation  X {:.1}°   Y {:.1}°   Z {:.1}°",
-                t.rotation_deg.x, t.rotation_deg.y, t.rotation_deg.z
+            Some(Handle::Ring(_)) => t!(
+                "view3d-rotation-readout",
+                "x" => format!("{:.1}", t.rotation_deg.x),
+                "y" => format!("{:.1}", t.rotation_deg.y),
+                "z" => format!("{:.1}", t.rotation_deg.z)
             ),
-            Some(Handle::ScaleAxis(_) | Handle::Uniform) => format!(
-                "scale  X {:.0} %   Y {:.0} %   Z {:.0} %",
-                t.scale.x.abs() * 100.0,
-                t.scale.y.abs() * 100.0,
-                t.scale.z.abs() * 100.0
+            Some(Handle::ScaleAxis(_) | Handle::Uniform) => t!(
+                "view3d-scale-readout",
+                "x" => format!("{:.0}", t.scale.x.abs() * 100.0),
+                "y" => format!("{:.0}", t.scale.y.abs() * 100.0),
+                "z" => format!("{:.0}", t.scale.z.abs() * 100.0)
             ),
-            _ => format!(
-                "position  X {:.2}   Y {:.2}   Z {:.2} mm",
-                t.translation.x, t.translation.y, t.translation.z
+            _ => t!(
+                "view3d-position-readout",
+                "x" => format!("{:.2}", t.translation.x),
+                "y" => format!("{:.2}", t.translation.y),
+                "z" => format!("{:.2}", t.translation.z)
             ),
         })
     }
@@ -783,6 +790,7 @@ impl Workspace {
                 )
             })
             .collect();
+        let sup = self.doc().settings.supports;
         for (id, pos, set, m, holes) in prepared {
             if below {
                 if let Some(set) = &set {
@@ -791,7 +799,7 @@ impl Workspace {
                 continue;
             }
             if let Some(set) = set {
-                let c = crate::prep::support_mesh(&mut self.prep, id, &set, pos.z);
+                let c = crate::prep::support_mesh(&mut self.prep, id, &set, pos.z, &sup);
                 let model = Mat4::from_translation(Vec3::new(pos.x, pos.y, 0.0));
                 objects.push(DrawObject {
                     mesh: c.mesh.clone(),
@@ -1000,13 +1008,19 @@ impl Workspace {
         // The middle of the layer, where the slicer cuts it.
         let z = (layer as f32 - 0.5) * lh;
         let objects: Vec<_> = self.doc().objects().to_vec();
+        let sup = self.doc().settings.supports;
         let mut parts = Vec::new();
         for o in &objects {
             let supports = o.prep.supports.as_ref().map(|set| {
-                let mesh =
-                    crate::prep::support_mesh(&mut self.prep, o.id, set, o.transform.translation.z)
-                        .mesh
-                        .clone();
+                let mesh = crate::prep::support_mesh(
+                    &mut self.prep,
+                    o.id,
+                    set,
+                    o.transform.translation.z,
+                    &sup,
+                )
+                .mesh
+                .clone();
                 let at = Mat4::from_translation(Vec3::new(
                     o.transform.translation.x,
                     o.transform.translation.y,
@@ -1061,12 +1075,12 @@ impl Workspace {
         let ui = &mut child;
         let mut l = self.preview.cut.unwrap_or(count).min(count);
         let label = if l >= count {
-            "All".to_string()
+            t!("all")
         } else {
             format!("{l}")
         };
         ui.label(RichText::new(label).small().color(look.pal.accent_text))
-            .on_hover_text("Layer shown in the 3D view");
+            .on_hover_text(t!("view3d-layer-shown-in-the-3d-view"));
         ui.label(
             RichText::new(format!("{:.2} mm", l as f32 * lh))
                 .small()
@@ -1079,11 +1093,10 @@ impl Workspace {
                     .vertical()
                     .show_value(false),
             )
-            .on_hover_text(format!(
-                "Look at the model up to this layer. {} / {} move it, double-click shows \
-                     every layer.",
-                self.key_text("layer_up"),
-                self.key_text("layer_down")
+            .on_hover_text(t!(
+                "view3d-look-at-the-model-up-to-this-layer",
+                "up" => self.key_text("layer_up"),
+                "down" => self.key_text("layer_down")
             ));
         if r.double_clicked() {
             l = count;
@@ -1092,8 +1105,8 @@ impl Workspace {
             self.preview.cut = (l < count).then_some(l);
         }
         if self.preview.cut.is_some()
-            && widgets::button(ui, look, widgets::ButtonKind::Normal, "All")
-                .on_hover_text("Show every layer")
+            && widgets::button(ui, look, widgets::ButtonKind::Normal, t!("all"))
+                .on_hover_text(t!("view3d-show-every-layer"))
                 .clicked()
         {
             self.preview.cut = None;
@@ -1116,29 +1129,37 @@ impl Workspace {
         let small =
             |ui: &mut Ui, text: &str| widgets::button(ui, look, widgets::ButtonKind::Normal, text);
         for (view, name, hint) in [
-            (CameraView::Iso, "Iso", "Front-left view from above (4)"),
-            (CameraView::Top, "Top", "From above (5)"),
-            (CameraView::Front, "Front", "From the front (6)"),
-            (CameraView::Side, "Side", "From the right side (7)"),
+            (
+                CameraView::Iso,
+                "view3d-iso",
+                "view3d-front-left-view-from-above",
+            ),
+            (CameraView::Top, "view3d-top", "view3d-from-above"),
+            (CameraView::Front, "view3d-front", "view3d-from-the-front"),
+            (
+                CameraView::Side,
+                "view3d-side",
+                "view3d-from-the-right-side",
+            ),
         ] {
-            if small(ui, name).on_hover_text(hint).clicked() {
+            if small(ui, &t!(name)).on_hover_text(t!(hint)).clicked() {
                 self.set_camera_view(view);
             }
         }
-        if small(ui, "Fit")
-            .on_hover_text("Show the whole plate and every model (F or double-click)")
+        if small(ui, &t!("view3d-fit"))
+            .on_hover_text(t!("view3d-show-the-whole-plate-and-every-model"))
             .clicked()
         {
             self.framed = false;
         }
         ui.add_space(10.0);
         let label = if self.settings.show_overhangs || self.step == Step::Prepare {
-            "Overhangs: on"
+            t!("view3d-overhangs-on")
         } else {
-            "Overhangs"
+            t!("view3d-overhangs")
         };
-        if small(ui, label)
-            .on_hover_text("Color the faces that need supports (O). Always on in Prepare.")
+        if small(ui, &label)
+            .on_hover_text(t!("view3d-color-the-faces-that-need-supports"))
             .clicked()
         {
             self.toggle_overhangs();
@@ -1146,14 +1167,29 @@ impl Workspace {
         if self.step == Step::Layout {
             // The three handles, right where the hand already is.
             ui.add_space(10.0);
-            for (mode, name, id) in [
-                (gizmo::Mode::Move, "Move", "mode_move"),
-                (gizmo::Mode::Rotate, "Rotate", "mode_rotate"),
-                (gizmo::Mode::Scale, "Scale", "mode_scale"),
+            for (mode, name, hint, id) in [
+                (
+                    gizmo::Mode::Move,
+                    "view3d-move",
+                    "view3d-move-handles",
+                    "mode_move",
+                ),
+                (
+                    gizmo::Mode::Rotate,
+                    "view3d-rotate",
+                    "view3d-rotate-handles",
+                    "mode_rotate",
+                ),
+                (
+                    gizmo::Mode::Scale,
+                    "view3d-scale",
+                    "view3d-scale-handles",
+                    "mode_scale",
+                ),
             ] {
                 let key = self.key_text(id);
-                if crate::panels::tab_button(ui, look, self.gizmo_mode == mode, name, false)
-                    .on_hover_text(format!("{name} handles ({key}). Ctrl snaps."))
+                if crate::panels::tab_button(ui, look, self.gizmo_mode == mode, &t!(name), false)
+                    .on_hover_text(t!(hint, "key" => key))
                     .clicked()
                 {
                     self.gizmo_mode = mode;
@@ -1162,12 +1198,22 @@ impl Workspace {
         }
         if self.step == Step::Layout && self.selected.is_some() {
             ui.add_space(10.0);
-            ui.label(RichText::new("Handles").small().color(look.pal.text_weak));
+            ui.label(
+                RichText::new(t!("view3d-handles"))
+                    .small()
+                    .color(look.pal.text_weak),
+            );
             let mut s = self.settings.clone();
-            if small(ui, "−").on_hover_text("Smaller gizmo").clicked() {
+            if small(ui, "−")
+                .on_hover_text(t!("view3d-smaller-gizmo"))
+                .clicked()
+            {
                 s.gizmo_size = (s.gizmo_size - 0.2).max(copal_core::settings::GIZMO_SIZES.0);
             }
-            if small(ui, "+").on_hover_text("Bigger gizmo").clicked() {
+            if small(ui, "+")
+                .on_hover_text(t!("view3d-bigger-gizmo"))
+                .clicked()
+            {
                 s.gizmo_size = (s.gizmo_size + 0.2).min(copal_core::settings::GIZMO_SIZES.1);
             }
             s.gizmo_size = (s.gizmo_size * 10.0).round() / 10.0;
@@ -1175,8 +1221,8 @@ impl Workspace {
         }
         if self.step == Step::Export {
             ui.add_space(10.0);
-            if small(ui, "Layers")
-                .on_hover_text("Show the sliced layers (L)")
+            if small(ui, &t!("layers"))
+                .on_hover_text(t!("view3d-show-the-sliced-layers"))
                 .clicked()
             {
                 self.preview.show = true;
@@ -1186,7 +1232,7 @@ impl Workspace {
             ui.painter().text(
                 rect.center_bottom() - vec2(0.0, 30.0),
                 Align2::CENTER_CENTER,
-                "Drop STL, OBJ or 3MF files here, or use Import (Ctrl+I)",
+                t!("view3d-drop-stl-obj-or-3mf-files-here"),
                 FontId::proportional(14.0),
                 look.pal.text_faint,
             );
@@ -1241,7 +1287,7 @@ impl Workspace {
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Nothing to slice",
+                t!("view3d-nothing-to-slice"),
                 FontId::proportional(14.0),
                 look.pal.text_faint,
             );
@@ -1314,18 +1360,18 @@ impl Workspace {
             ui.painter().text(
                 img_rect.center_bottom() + vec2(0.0, 14.0),
                 Align2::CENTER_CENTER,
-                "front",
+                t!("view3d-front-edge"),
                 FontId::proportional(11.0),
                 look.pal.text_faint,
             );
         }
         let e = &self.doc().settings.print.exposure;
-        let info = format!(
-            "Layer {} / {}   ·   z {:.3} mm   ·   exposure {:.2} s",
-            layer + 1,
-            count,
-            (layer + 1) as f32 * e.layer_height_mm,
-            e.exposure_of(layer)
+        let info = t!(
+            "view3d-layer-info",
+            "n" => layer + 1,
+            "total" => count,
+            "z" => format!("{:.3}", (layer + 1) as f32 * e.layer_height_mm),
+            "exposure" => format!("{:.2}", e.exposure_of(layer))
         );
         ui.painter().text(
             rect.center_top() + vec2(0.0, 56.0),
@@ -1347,9 +1393,14 @@ impl Workspace {
                 .max_rect(bar)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        if widgets::button(&mut child, look, widgets::ButtonKind::Normal, "3D view")
-            .on_hover_text("Back to the 3D view (L)")
-            .clicked()
+        if widgets::button(
+            &mut child,
+            look,
+            widgets::ButtonKind::Normal,
+            t!("view3d-3d-view"),
+        )
+        .on_hover_text(t!("view3d-back-to-the-3d-view"))
+        .clicked()
         {
             self.preview.show = false;
         }
@@ -1357,7 +1408,7 @@ impl Workspace {
             child.add_space(12.0);
             child.spacing_mut().slider_width = (bar.width() - 200.0).max(100.0);
             let mut l = self.preview.layer + 1;
-            child.add(egui::Slider::new(&mut l, 1..=count).text("layer"));
+            child.add(egui::Slider::new(&mut l, 1..=count).text(t!("view3d-layer")));
             self.preview.layer = l - 1;
         }
     }

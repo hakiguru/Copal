@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use copal_core::presets::{
-    Build, ExposureSettings, FileInfo, HollowSettings, Imported, Kind, LayoutSettings, Motion,
+    Build, ExposureSettings, FileInfo, HollowSettings, Imported, Kind, LayoutSettings,
     MotionSettings, Printer, Resin, ResinProfile, Screen, Status, SupportSettings, UserPresets,
     check_printer, slug,
 };
@@ -62,7 +62,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "holes",
-        "holes [auto|clear|check] [id|all] [count]  drain holes at the lowest points of hollow models; no action lists them and says if they open the hollow",
+        "holes [auto|clear|check] [id|all] [max]  drain holes from the shape of the hollow (auto: every pool of resin gets a hole, at most `max` per hollow), remove them (clear), say if they open it (check); no action lists them",
     ),
     ("import", "import <file> …  add STL, OBJ or 3MF models"),
     (
@@ -622,7 +622,7 @@ impl Shell {
         }
     }
 
-    /// `holes [auto|clear|check] [id|all] [count]`; without an action lists them.
+    /// `holes [auto|clear|check] [id|all] [max]`; without an action lists them.
     fn holes(&mut self, out: &mut Out, args: &[String]) {
         let action = args.first().map(String::as_str).unwrap_or("list");
         if action == "check" {
@@ -676,7 +676,7 @@ impl Shell {
         let count = args.get(2);
         for id in self.targets(out, args.get(1).map(String::as_str)) {
             let line = match (action, count) {
-                ("auto", Some(n)) => format!("holes.auto id={id} count={n}"),
+                ("auto", Some(n)) => format!("holes.auto id={id} max={n}"),
                 ("auto", None) => format!("holes.auto id={id}"),
                 ("clear", _) => format!("holes.clear id={id}"),
                 (other, _) => {
@@ -899,14 +899,16 @@ impl Shell {
                 PRESET_KINDS.join(", ")
             ));
         };
-        // `brand=…`, `color=…` and `type=…` describe a resin; everything else is the name.
+        // `brand=…` and `color=…` describe a resin; everything else is the name.
         let mut meta = ResinMeta::default();
         let mut words = Vec::new();
         for a in &args[2..] {
             match a.split_once('=') {
                 Some(("brand", v)) => meta.brand = v.to_string(),
                 Some(("color", v)) => meta.color = v.to_string(),
-                Some(("type", v)) => meta.kind = v.to_string(),
+                Some(("type", _)) => {
+                    return out.err("`type=` is gone: a resin file has no type in it");
+                }
                 _ => words.push(a.as_str()),
             }
         }
@@ -1029,12 +1031,12 @@ impl Shell {
     }
 
     /// `presets add printer <name> brand=<brand> resolution=<x>,<y> size=<x>,<y> height=<mm>
-    /// format=<ext> [mirror_x=true|false] [mirror_y=true|false] [tsmc=true|false]`: a printer
-    /// typed in by hand, written to the personal printer folder.
+    /// format=<ext> [mirror_x=true|false] [mirror_y=true|false]`: a printer typed in by hand,
+    /// written to the personal printer folder.
     fn add_printer(&self, out: &mut Out, user: &UserPresets, args: &[String]) {
         const USAGE: &str = "usage: presets add printer <name> brand=<brand> resolution=<x>,<y> \
                              size=<x>,<y> height=<mm> format=<ext> [mirror_x=true|false] \
-                             [mirror_y=true|false] [tsmc=true|false]";
+                             [mirror_y=true|false]";
         if args.first().map(String::as_str) != Some("printer") {
             return out.err(USAGE);
         }
@@ -1047,6 +1049,12 @@ impl Shell {
                 }
                 None => words.push(a.as_str()),
             }
+        }
+        if keys.contains_key("tsmc") {
+            return out.err(
+                "`tsmc=` is gone: a printer file has no motion in it. Two-stage lift and retract \
+                 is a print setting: `print.set lift_mm=2,1 lift_speed=45,180`",
+            );
         }
         let name = words.join(" ");
         if name.trim().is_empty() {
@@ -1076,7 +1084,7 @@ impl Shell {
                 Ok([v[0] as u32, v[1] as u32])
             }
         });
-        let (resolution, size, height, mirror_x, mirror_y, tsmc) = (
+        let (resolution, size, height, mirror_x, mirror_y) = (
             resolution,
             pair("size"),
             text("height")
@@ -1084,17 +1092,15 @@ impl Shell {
                 .map_err(|_| "height=<mm>".to_string()),
             flag("mirror_x"),
             flag("mirror_y"),
-            flag("tsmc"),
         );
-        let (resolution, size, height, mirror_x, mirror_y, tsmc) =
-            match (resolution, size, height, mirror_x, mirror_y, tsmc) {
-                (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e), Ok(f)) => (a, b, c, d, e, f),
-                (Err(e), _, _, _, _, _)
-                | (_, Err(e), _, _, _, _)
-                | (_, _, Err(e), _, _, _)
-                | (_, _, _, Err(e), _, _)
-                | (_, _, _, _, Err(e), _)
-                | (_, _, _, _, _, Err(e)) => return out.err(e),
+        let (resolution, size, height, mirror_x, mirror_y) =
+            match (resolution, size, height, mirror_x, mirror_y) {
+                (Ok(a), Ok(b), Ok(c), Ok(d), Ok(e)) => (a, b, c, d, e),
+                (Err(e), _, _, _, _)
+                | (_, Err(e), _, _, _)
+                | (_, _, Err(e), _, _)
+                | (_, _, _, Err(e), _)
+                | (_, _, _, _, Err(e)) => return out.err(e),
             };
         // What a .goo printer needs besides the format name; other formats get nothing.
         let goo = text("format").eq_ignore_ascii_case("goo");
@@ -1116,21 +1122,11 @@ impl Shell {
                 size_mm: size,
                 mirror_x,
                 mirror_y,
-                greyscale_bits: 8,
             },
             build: Build { height_mm: height },
             file: FileInfo {
                 format: text("format"),
                 format_version: if goo { "V3.0".into() } else { String::new() },
-                thumbnails: if goo {
-                    vec![[116, 116], [290, 290]]
-                } else {
-                    Vec::new()
-                },
-                anti_aliasing_levels: 8,
-            },
-            motion: Motion {
-                supports_tsmc: tsmc,
             },
             sources: std::collections::BTreeMap::from([(
                 "values".to_string(),
@@ -1184,15 +1180,10 @@ impl Shell {
         self.resin_preset_with(name, &ResinMeta::default())
     }
 
-    /// Like [`Shell::resin_preset`], with a brand, color and type. Empty ones are taken from the
-    /// resin the project uses now (brand: "My").
+    /// Like [`Shell::resin_preset`], with a brand and a color. Empty ones become "My" and none.
     pub fn resin_preset_with(&self, name: &str, meta: &ResinMeta) -> Result<Resin, String> {
         let d = &self.session.doc;
         let printer = d.printer.clone().ok_or("choose a printer first")?;
-        let base = d
-            .resin
-            .as_deref()
-            .and_then(|id| library().resin(id).cloned());
         let or = |v: &str, d: String| {
             if v.trim().is_empty() {
                 d
@@ -1205,11 +1196,6 @@ impl Shell {
             brand: or(&meta.brand, "My".into()),
             name: name.trim().to_string(),
             color: or(&meta.color, String::new()),
-            kind: or(
-                &meta.kind,
-                base.as_ref().map(|b| b.kind.clone()).unwrap_or_default(),
-            ),
-            based_on: base.as_ref().map(|b| b.id.clone()),
             profiles: Vec::new(),
         };
         // Keep profiles for other printers if this preset existed before.
@@ -1622,12 +1608,11 @@ pub fn settings_line(section: Section, doc: &Document) -> String {
     SetSettings::line_for(section, &doc.settings)
 }
 
-/// Brand, color and type of a resin saved from the current settings.
+/// Brand and color of a resin saved from the current settings.
 #[derive(Debug, Clone, Default)]
 pub struct ResinMeta {
     pub brand: String,
     pub color: String,
-    pub kind: String,
 }
 
 #[cfg(test)]
@@ -1719,7 +1704,7 @@ mod tests {
         assert!(matches!(s.run("holes auto")[0], Reply::Error(_)));
         let h = text(&s.run("hollow"));
         assert!(h.contains("ml of resin saved"), "{h}");
-        assert!(text(&s.run("holes auto all 2")).contains("[1] 2 drain holes"));
+        assert!(text(&s.run("holes auto all")).contains("[1] 2 drain holes"));
         assert!(text(&s.run("holes")).contains("hollow, 2 drain holes"));
         assert!(text(&s.run("holes clear")).contains("[1] 0 drain holes"));
         s.run("unhollow");

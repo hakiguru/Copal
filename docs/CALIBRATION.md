@@ -40,6 +40,6 @@ So Copal treats calibration as a first-class feature, not a hidden tool.
 
 ## Milestones
 
-- 0.2: exposure test generator + manual pick + save personal preset (Lite and CLI).
-- 0.4: full wizard UI in the main app.
-- 0.8: XY gauge, bottom exposure test, temperature notes.
+- 0.6: the community presets section on GitHub opens; a saved resin can be shared as a file.
+- 0.7: exposure test generator + bottom exposure test + pick the best chip + save personal preset
+  (both apps and the CLI); XY gauge and XY compensation; temperature note with every saved resin.

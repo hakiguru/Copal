@@ -433,7 +433,6 @@ fn a_printer_can_be_added_by_its_numbers() {
             "height=200",
             "format=goo",
             "mirror_y=true",
-            "tsmc=true",
         ],
     );
     assert!(out.contains("my/printer-1"), "{out}");

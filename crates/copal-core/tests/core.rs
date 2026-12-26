@@ -19,8 +19,6 @@ fn test_library() -> copal_core::presets::Library {
         brand: "My".into(),
         name: "Test".into(),
         color: String::new(),
-        kind: String::new(),
-        based_on: None,
         profiles: vec![ResinProfile {
             printer: "my/test-printer".into(),
             settings: PrintSettings {
@@ -517,22 +515,41 @@ fn center_reset_overhangs_and_automatic_drain_holes() {
     );
     assert!((tilted.area - 400.0).abs() < 1.0, "{}", tilted.area);
 
-    // Drain holes need a hollow; then they go in at the lowest points, straight down.
+    // Drain holes need a hollow; then every pool of resin gets a hole at its lowest point.
     assert!(s.run_line("holes.auto id=1").is_err());
     s.run_line("object.hollow id=1 thickness=2 voxel=0.6")
         .unwrap();
-    s.run_line("holes.auto id=1 count=2 diameter=2.5").unwrap();
+    s.run_line("holes.auto id=1 max=2 diameter=2.5").unwrap();
     let o = &s.doc.objects()[0];
     assert_eq!(o.prep.holes.len(), 2);
     let m = o.transform.matrix();
     for h in &o.prep.holes {
         assert_eq!(h.diameter, 2.5);
+        assert!(h.auto, "placed by the program");
         let dir = m.transform_vector3(h.dir).normalize();
-        assert!(dir.z > 0.99, "holes go straight up into the model: {dir}");
+        assert!(dir.z > 0.5, "holes go up into the model: {dir}");
         let p = m.transform_point3(h.point);
-        assert!(p.z < 14.0, "near the bottom: {p}");
+        assert!(p.z < 16.0, "near the bottom: {p}");
     }
-    assert!(s.run_line("holes.auto id=1 count=40").is_err());
+    let check = copal_core::prepare::hole_check(&s.doc, ObjectId(1)).unwrap();
+    assert!(check.ok() && check.single == 0, "{check:?}");
+    // Running it again replaces its own holes instead of doubling them, and a hole placed by
+    // hand stays.
+    let o = &s.doc.objects()[0];
+    // A corner of the cube: far from where the automatic holes go.
+    let corner = o.transform.matrix().transform_point3(o.mesh.positions[0]);
+    s.run_line(&format!(
+        "holes.add id=1 x={} y={} z={}",
+        corner.x, corner.y, corner.z
+    ))
+    .unwrap();
+    s.run_line("holes.auto id=1").unwrap();
+    let o = &s.doc.objects()[0];
+    assert_eq!(o.prep.holes.iter().filter(|h| h.auto).count(), 2);
+    assert_eq!(o.prep.holes.iter().filter(|h| !h.auto).count(), 1);
+    assert!(s.run_line("holes.auto id=1 max=40").is_err());
+    s.history.undo(&mut s.doc).unwrap();
+    s.history.undo(&mut s.doc).unwrap();
     s.history.undo(&mut s.doc).unwrap();
     assert!(s.doc.objects()[0].prep.holes.is_empty());
 }
@@ -595,7 +612,7 @@ fn prepare_makes_a_model_ready_in_one_undo_step() {
     let o = &s.doc.objects()[0];
     assert_ne!(o.transform.rotation_deg, Vec3::ZERO, "it was turned");
     assert!(o.prep.cavity.is_some(), "it is hollow");
-    assert_eq!(o.prep.holes.len(), 2);
+    assert_eq!(o.prep.holes.len(), 2, "a drain and a hole for air");
     let set = o.prep.supports.clone().unwrap();
     assert!(
         set.supports.len() > 10 && !set.braces.is_empty(),

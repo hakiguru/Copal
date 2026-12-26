@@ -6,9 +6,14 @@ use egui::{Frame, Margin, Panel, Rect, RichText, ScrollArea, Ui};
 
 use crate::look::Look;
 use crate::panels::{stripe_button, window_header};
+use crate::t;
 use crate::theme::Edition;
 use crate::widgets;
 use crate::workspace::Workspace;
+
+/// How long the settings panel stays lit up when someone asks where to add a printer or a resin:
+/// two blinks of 0.75 s (see `Look::attention`).
+pub const FLASH_TIME: f32 = 1.5;
 
 /// Draws status bar, console, tools and settings. Returns the rectangles of the open windows
 /// (for outlines). Call before the central panel.
@@ -35,10 +40,10 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
                 };
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Console").small().color(color))
+                        egui::Button::new(RichText::new(t!("console")).small().color(color))
                             .frame(false),
                     )
-                    .on_hover_text("Show or hide the console (Alt+3)")
+                    .on_hover_text(t!("layout-console-hint"))
                     .clicked()
                 {
                     panels.console = !panels.console;
@@ -57,7 +62,7 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
             .max_size(700.0)
             .frame(frame(fill))
             .show(ui, |ui| {
-                if window_header(ui, look, "Console", "Alt+3") {
+                if window_header(ui, look, &t!("console"), "Alt+3") {
                     panels.console = false;
                 }
                 ws.console_panel(ui, look);
@@ -73,7 +78,7 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
             .max_size(520.0)
             .frame(frame(p.panel))
             .show(ui, |ui| {
-                if window_header(ui, look, "Tools", "Alt+1") {
+                if window_header(ui, look, &t!("tools"), "Alt+1") {
                     panels.tools = false;
                 }
                 ScrollArea::vertical()
@@ -98,8 +103,8 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
                     .inner_margin(Margin::symmetric(2, 8)),
             )
             .show(ui, |ui| {
-                if stripe_button(ui, look, "Tools", true)
-                    .on_hover_text("Alt+1")
+                if stripe_button(ui, look, &t!("tools"), true)
+                    .on_hover_text(t!("layout-tools-hint"))
                     .clicked()
                 {
                     panels.tools = true;
@@ -115,12 +120,23 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
             .max_size(700.0)
             .frame(frame(p.panel))
             .show(ui, |ui| {
-                if window_header(ui, look, "Settings", "Alt+2") {
+                if window_header(ui, look, &t!("settings"), "Alt+2") {
                     panels.settings = false;
                 }
                 ws.settings_panel(ui, look);
             });
         rects.push(r.response.rect);
+        if let Some(at) = ws.preset_flash {
+            let t = at.elapsed().as_secs_f32() / FLASH_TIME;
+            if t < 1.0 {
+                look.attention(ui.painter(), r.response.rect, t);
+                if look.animated() {
+                    ui.ctx().request_repaint();
+                }
+            } else {
+                ws.preset_flash = None;
+            }
+        }
     } else {
         Panel::right("settings-stripe")
             .resizable(false)
@@ -131,8 +147,8 @@ pub fn side_windows(ui: &mut Ui, ws: &mut Workspace, look: &Look) -> Vec<Rect> {
                     .inner_margin(Margin::symmetric(2, 8)),
             )
             .show(ui, |ui| {
-                if stripe_button(ui, look, "Settings", true)
-                    .on_hover_text("Alt+2")
+                if stripe_button(ui, look, &t!("settings"), true)
+                    .on_hover_text(t!("layout-settings-hint"))
                     .clicked()
                 {
                     panels.settings = true;

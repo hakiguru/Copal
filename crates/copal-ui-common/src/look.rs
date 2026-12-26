@@ -23,6 +23,9 @@ pub enum Edge {
     Stage,
 }
 
+/// How many times the "look here" outline blinks before it goes away.
+pub const BLINKS: f32 = 2.0;
+
 /// Interaction state, so outlines can react to the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -76,6 +79,12 @@ impl Look {
         self.art() && self.edition == Edition::Full
     }
 
+    /// Things that move: marks that draw themselves, outlines that pulse. Copal Lite shows the
+    /// same signs at once and still.
+    pub fn animated(&self) -> bool {
+        self.edition == Edition::Full
+    }
+
     /// Corner radius for filled shapes (buttons, tabs).
     pub fn radius(&self, edge: Edge) -> CornerRadius {
         match (self.art(), edge) {
@@ -83,6 +92,40 @@ impl Look {
             (false, Edge::Button) => CornerRadius::same(RADIUS),
             (false, _) => CornerRadius::same(6),
         }
+    }
+
+    /// Draws the outline that says "look here": the same accent color as every other outline,
+    /// thicker, blinking twice and fading out on the second blink. `t` is the share of its time
+    /// that has passed (0..1). Used for the settings panel when someone asked where to add a
+    /// printer or a resin.
+    pub fn attention(&self, painter: &Painter, rect: Rect, t: f32) {
+        let (fade, pulse) = if self.animated() {
+            (
+                ((1.0 - t) / 0.25).clamp(0.0, 1.0),
+                0.5 + 0.5 * (t * std::f32::consts::TAU * BLINKS).sin(),
+            )
+        } else {
+            (1.0, 1.0)
+        };
+        let alpha = (0.4 + 0.6 * pulse) * fade;
+        let r = rect.shrink(1.5);
+        painter.rect_filled(
+            r,
+            self.radius(Edge::Panel),
+            self.pal.accent.gamma_multiply(0.1 * alpha * pulse),
+        );
+        painter.rect_stroke(
+            r.expand(2.0),
+            self.radius(Edge::Panel),
+            Stroke::new(7.0, self.pal.accent.gamma_multiply(0.35 * alpha)),
+            StrokeKind::Outside,
+        );
+        painter.rect_stroke(
+            r,
+            self.radius(Edge::Panel),
+            Stroke::new(3.0, self.pal.accent_hover.gamma_multiply(alpha)),
+            StrokeKind::Inside,
+        );
     }
 
     /// Draws the outline of a button, panel or the 3D view just inside `rect`.

@@ -6,12 +6,21 @@ name: Release
 #   3. push to main.
 # This workflow then builds everything, creates the tag vX.Y.Z and publishes a GitHub Release
 # with that CHANGELOG section as notes. Pushing a vX.Y.Z tag by hand works too.
+#
+# Started by hand ("Run workflow") it builds the Linux and Windows packages of the chosen branch
+# and keeps them as artifacts of the run: nothing is tagged or published, and the Flatpak bundle
+# is not built. Turn on "Publish a GitHub Release" to make a manual run publish like a push does.
 on:
   push:
     branches: [main]
     paths: ["Cargo.toml", "CHANGELOG.md"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub Release (off: only build the packages and keep them as artifacts)"
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,29 +35,49 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
+      packages: ${{ steps.v.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - id: v
+        env:
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           VERSION=$(awk -F'"' '/^\[workspace.package\]/{p=1} p && /^version *=/{print $2; exit}' Cargo.toml)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null && [ "$GITHUB_REF_TYPE" != tag ]; then
             echo "v$VERSION is already released."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+            release=false
           elif ! grep -q "^## $VERSION\b" CHANGELOG.md; then
             echo "CHANGELOG.md has no '## $VERSION' section yet, not releasing."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+            release=false
           else
             echo "Releasing v$VERSION"
-            echo "release=true" >> "$GITHUB_OUTPUT"
+            release=true
           fi
+          # A run started by hand always builds the packages, and publishes only when asked to.
+          if [ "$MANUAL" = true ]; then
+            packages=true
+            if [ "$PUBLISH" != true ]; then
+              echo "Manual run without publishing: the packages are built as artifacts only."
+              release=false
+            fi
+          else
+            packages=$release
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          {
+            echo "Version: $VERSION"
+            echo "Packages: $packages, release: $release"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
     name: Linux packages
     needs: check
-    if: needs.check.outputs.release == 'true'
+    if: needs.check.outputs.packages == 'true'
     runs-on: ubuntu-22.04 # older glibc, so the binaries run on more distros
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -87,6 +116,7 @@ jobs:
   flatpak:
     name: Flatpak bundle
     needs: [check, linux]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
@@ -112,7 +142,7 @@ jobs:
   windows:
     name: Windows installer
     needs: check
-    if: needs.check.outputs.release == 'true'
+    if: needs.check.outputs.packages == 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -146,6 +176,7 @@ jobs:
   publish:
     name: Publish the release
     needs: [check, linux, windows, flatpak]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.check.outputs.version }}
